@@ -282,6 +282,56 @@ async function run() {
     check('Search: friends are flagged isFriend / FRIEND', searchFriend.data.results?.[0]?.isFriend === true && searchFriend.data.results?.[0]?.requestStatus === 'FRIEND');
   }
 
+  // ---------------------------------------------------------------- LEGACY APP BUILDS (/api/friends/add)
+  {
+    const L1 = `test_iso_fl1_${ts}`;
+    const L2 = `test_iso_fl2_${ts}`;
+    const tL1 = await register(L1, 'قديم أول');
+    const tL2 = await register(L2, 'قديم ثاني');
+
+    const legacySend = await api('/api/friends/add', 'POST', { username: L1, friendUsername: L2 }, tL1);
+    check(
+      'Legacy: /add pending request is NOT reported as success (old builds cannot show «تمت الإضافة»)',
+      legacySend.status === 200 &&
+        legacySend.data.success === false &&
+        legacySend.data.pending === true &&
+        legacySend.data.status === 'REQUEST_SENT' &&
+        typeof legacySend.data.error === 'string' &&
+        legacySend.data.error.includes('طلب صداقة'),
+      `success=${legacySend.data.success}, pending=${legacySend.data.pending}`
+    );
+    check(
+      'Legacy: pending /add response does not leak the friends snapshot',
+      !('friends' in legacySend.data) && !('user' in legacySend.data)
+    );
+
+    const legacyDup = await api('/api/friends/add', 'POST', { username: L1, friendUsername: L2 }, tL1);
+    check(
+      'Legacy: repeated /add reports ALREADY_REQUESTED as pending, not success',
+      legacyDup.data.success === false && legacyDup.data.status === 'ALREADY_REQUESTED'
+    );
+
+    const l2List = await api(`/api/friends?username=${L2}`, 'GET', null, tL2);
+    check(
+      'Legacy: incoming requester listed first in suggestions (flagged INCOMING) for builds without a requests section',
+      l2List.data.suggestions?.[0]?.username === L1 && l2List.data.suggestions?.[0]?.requestStatus === 'INCOMING'
+    );
+
+    const legacyAccept = await api('/api/friends/add', 'POST', { username: L2, friendUsername: L1 }, tL2);
+    const l1List = await api(`/api/friends?username=${L1}`, 'GET', null, tL1);
+    check(
+      'Legacy: tapping «إضافة» on the requester accepts (success=true, mutual friends)',
+      legacyAccept.data.success === true &&
+        legacyAccept.data.status === 'ACCEPTED' &&
+        legacyAccept.data.friends?.some(f => f.username === L1) &&
+        l1List.data.friends?.some(f => f.username === L2)
+    );
+    check(
+      'Legacy: friends never appear in suggestions',
+      !l1List.data.suggestions?.some(sg => sg.username === L2)
+    );
+  }
+
   // ---------------------------------------------------------------- PRESENCE
   {
     const wsC = await connectWs(tC);

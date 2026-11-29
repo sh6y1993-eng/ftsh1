@@ -108,7 +108,9 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
 
   const applySnapshot = useCallback((snapshot: FriendsSnapshot) => {
     setFriends(snapshot.friends);
-    setSuggestions(snapshot.suggestions.slice(0, 8));
+    // Incoming requesters are listed first in server suggestions for legacy builds;
+    // this build shows them in the dedicated "incoming requests" section instead.
+    setSuggestions(snapshot.suggestions.filter(s => s.requestStatus !== 'INCOMING').slice(0, 8));
     setPendingInvites(snapshot.pendingInvites);
     setIncomingRequests(snapshot.incomingRequests);
     setOutgoingRequests(snapshot.outgoingRequests);
@@ -271,8 +273,17 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
     setStatusMsg(null);
     setBusyKey(`add:${rawTarget}`);
     try {
-      const res = await postJson('/api/friends/request', { username: myUsername, friendUsername: rawTarget });
-      const data = await readJson(res);
+      let res = await postJson('/api/friends/request', { username: myUsername, friendUsername: rawTarget });
+      let data = await readJson(res);
+      // Older server (e.g. during a staged rollout) has no /api/friends/request yet:
+      // fall back to the legacy endpoint, which adds the friend immediately there.
+      if (res && (res.status === 404 || !isJsonResponse(res))) {
+        res = await postJson('/api/friends/add', { username: myUsername, friendUsername: rawTarget });
+        data = await readJson(res);
+        if (res?.ok && data?.success && !data.status) {
+          data = { ...data, status: 'ACCEPTED' };
+        }
+      }
       if (res?.ok && data?.success) {
         applyServerPayload(data);
         setUsernameInput('');
@@ -328,7 +339,10 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         });
       } else {
         sounds.playError();
-        setStatusMsg({ text: data?.error || 'تعذر تنفيذ العملية حالياً', type: 'error' });
+        setStatusMsg({
+          text: data?.error || (res?.status === 404 && !data ? 'الخادم قيد التحديث حالياً، حاول مرة أخرى بعد قليل' : 'تعذر تنفيذ العملية حالياً'),
+          type: 'error'
+        });
         fetchFriendsData();
       }
     } finally {
@@ -348,7 +362,10 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         setStatusMsg({ text: `تم إلغاء طلب الصداقة المرسل إلى «${displayName}»`, type: 'success' });
       } else {
         sounds.playError();
-        setStatusMsg({ text: data?.error || 'تعذر إلغاء الطلب حالياً', type: 'error' });
+        setStatusMsg({
+          text: data?.error || (res?.status === 404 && !data ? 'الخادم قيد التحديث حالياً، حاول مرة أخرى بعد قليل' : 'تعذر إلغاء الطلب حالياً'),
+          type: 'error'
+        });
       }
     } finally {
       setBusyKey(null);

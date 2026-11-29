@@ -1633,14 +1633,18 @@ function getFriendsPayloadForUser(username: string) {
     ...user.incomingFriendRequests.map(r => normalizeUsername(r.username)),
     ...user.outgoingFriendRequests.map(r => normalizeUsername(r.username))
   ]);
-  const suggestions = Object.values(db.users)
+  // Legacy app builds have no "incoming requests" section: listing requesters first in
+  // suggestions lets those users accept by tapping «إضافة» (crossing requests auto-accept).
+  // New builds hide suggestions flagged INCOMING because they render a dedicated section.
+  const incomingAsSuggestions = incomingRequests.map(r => ({ ...r!, requestStatus: 'INCOMING' as const }));
+  const otherSuggestions = Object.values(db.users)
     .filter(u => {
       const uClean = normalizeUsername(u.username);
       return !excluded.has(uClean) && !blockedSet.has(uClean) && !isInternalAccountUsername(uClean);
     })
-    .map(u => buildFriendSummary(u))
-    .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp)
-    .slice(0, 12);
+    .map(u => ({ ...buildFriendSummary(u), requestStatus: 'NONE' as const }))
+    .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp);
+  const suggestions = [...incomingAsSuggestions, ...otherSuggestions].slice(0, 12);
 
   // Keep only invites whose room is still open, whose sender is still a member & a friend, and not blocked
   const validInvites = (pendingRoomInvites[clean] || []).filter(inv => isRoomInviteStillValid(inv, clean, blockedSet));
@@ -4520,7 +4524,41 @@ app.get('/api/friends/search', (req, res) => {
  * Sends a friend request. If the target already sent us a request, the
  * friendship is accepted immediately (mutual intent).
  */
-function handleFriendRequestSend(req: express.Request, res: express.Response) {
+/**
+ * Response for a request that is still waiting for the other player's approval.
+ *
+ * Legacy app builds (already installed on devices) call `/api/friends/add` and treat
+ * `success: true` as "friend added", showing «تمت الإضافة». For that endpoint we report
+ * `success: false` + `pending: true` with an explanatory message instead, so old builds show
+ * "request sent, waiting for approval" rather than a false "added" confirmation.
+ * New builds call `/api/friends/request` and receive the normal `success: true` contract.
+ */
+function sendPendingFriendRequestResponse(
+  res: express.Response,
+  legacyClient: boolean,
+  body: Record<string, unknown> & { status: 'REQUEST_SENT' | 'ALREADY_REQUESTED'; requestedFriend: { displayName?: string; username?: string } }
+) {
+  if (!legacyClient) {
+    return res.json({ success: true, ...body });
+  }
+  const name = body.requestedFriend?.displayName || body.requestedFriend?.username || '';
+  const message =
+    body.status === 'ALREADY_REQUESTED'
+      ? `⏳ طلب الصداقة إلى «${name}» مرسل مسبقاً وما زال بانتظار موافقته. حدّث اللعبة لإدارة طلباتك.`
+      : `📨 تم إرسال طلب صداقة إلى «${name}». ستظهر صداقتكما بعد موافقته على الطلب.`;
+  return res.json({
+    success: false,
+    pending: true,
+    status: body.status,
+    code: body.status,
+    error: message,
+    message,
+    requestedFriend: body.requestedFriend,
+    deliveredLive: body.deliveredLive
+  });
+}
+
+function handleFriendRequestSend(req: express.Request, res: express.Response, legacyClient = false) {
   const { username, friendUsername, targetUsername } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
   if (!verified) return;
@@ -4591,8 +4629,7 @@ function handleFriendRequestSend(req: express.Request, res: express.Response) {
   }
 
   if (hasFriendRequest(user.outgoingFriendRequests, targetClean)) {
-    return res.json({
-      success: true,
+    return sendPendingFriendRequestResponse(res, legacyClient, {
       status: 'ALREADY_REQUESTED',
       requestedFriend: buildFriendSummary(targetUser),
       user: sanitizeUserForClient(user),
@@ -4629,8 +4666,7 @@ function handleFriendRequestSend(req: express.Request, res: express.Response) {
   pushPresenceToUser(cleanUser);
   pushPresenceToUser(targetClean);
 
-  res.json({
-    success: true,
+  sendPendingFriendRequestResponse(res, legacyClient, {
     status: 'REQUEST_SENT',
     deliveredLive,
     requestedFriend: buildFriendSummary(targetUser),
@@ -4639,8 +4675,9 @@ function handleFriendRequestSend(req: express.Request, res: express.Response) {
   });
 }
 
-app.post('/api/friends/add', handleFriendRequestSend);
-app.post('/api/friends/request', handleFriendRequestSend);
+// Legacy endpoint used by app builds already installed on devices (see sendPendingFriendRequestResponse)
+app.post('/api/friends/add', (req, res) => handleFriendRequestSend(req, res, true));
+app.post('/api/friends/request', (req, res) => handleFriendRequestSend(req, res, false));
 
 app.post('/api/friends/requests/accept', (req, res) => {
   const { username, fromUsername } = req.body || {};
