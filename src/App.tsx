@@ -33,7 +33,6 @@ import { DailyChallengeScreen } from './screens/DailyChallengeScreen';
 import { AdminModerationScreen } from './screens/AdminModerationScreen';
 import { ResultsModal } from './screens/ResultsModal';
 import { sounds } from './utils/audio';
-import { realtimeSync } from './services/realtimeSync';
 import { initializeIOSNativePlatform, resolveWebSocketUrl } from './utils/iosNative';
 import {
   saveUserToLocalMap,
@@ -47,8 +46,14 @@ import {
   buildProfileFromSupabaseUser,
   fetchCloudProfileFromSupabase,
   mergePlayerProfiles,
-  logoutCurrentAccount
+  logoutCurrentAccount,
+  apiFetch
 } from './services/supabaseClient';
+import {
+  publishFriendsSnapshot,
+  publishFriendRequestEvent,
+  clearFriendsSnapshot
+} from './services/friendsEvents';
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState<ScreenState>(() => {
@@ -395,6 +400,19 @@ export default function App() {
     };
 
     let isUnmounted = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempts = 0;
+
+    const scheduleReconnect = () => {
+      if (isUnmounted || reconnectTimer) return;
+      // Exponential backoff (1s, 2s, 4s ... capped at 30s) keeps presence alive after drops
+      const delay = Math.min(30000, 1000 * 2 ** Math.min(reconnectAttempts, 5));
+      reconnectAttempts += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectPresenceSocket();
+      }, delay);
+    };
 
     const connectPresenceSocket = () => {
       if (isUnmounted) return;
@@ -423,6 +441,7 @@ export default function App() {
       presenceWsRef.current = ws;
 
       ws.onopen = () => {
+        reconnectAttempts = 0;
         ws.send(
           JSON.stringify({
             type: 'REGISTER_PRESENCE',
@@ -435,9 +454,23 @@ export default function App() {
       ws.onmessage = event => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === 'ROOM_INVITE_RECEIVED' && msg.payload?.invite) {
+          if (msg.type === 'FRIENDS_PRESENCE_UPDATED' && msg.payload) {
+            publishFriendsSnapshot(cleanUname, msg.payload);
+          } else if (msg.type === 'ROOM_INVITE_RECEIVED' && msg.payload?.invite) {
             sounds.playMultiplayerWordScore(2, 0);
             setLiveRoomInvite(msg.payload.invite);
+          } else if (msg.type === 'FRIEND_REQUEST_RECEIVED' && msg.payload?.from) {
+            sounds.playTap();
+            publishFriendRequestEvent({ kind: 'RECEIVED', from: msg.payload.from });
+          } else if (msg.type === 'FRIEND_REQUEST_ACCEPTED' && msg.payload?.by) {
+            sounds.playMultiplayerWordScore(2, 0);
+            publishFriendRequestEvent({ kind: 'ACCEPTED', by: msg.payload.by });
+          } else if (msg.type === 'ERROR') {
+            const code = String(msg.payload?.code || '');
+            if (code === 'UNAUTHORIZED' || code === 'FORBIDDEN_USER_SPOOF') {
+              // Token rejected: stop retrying with it until the profile/token changes
+              isUnmounted = true;
+            }
           }
         } catch {
           // Ignore
@@ -448,17 +481,17 @@ export default function App() {
         if (presenceWsRef.current === ws) {
           presenceWsRef.current = null;
         }
+        scheduleReconnect();
       };
     };
 
     connectPresenceSocket();
 
-    const unsubCloudInvites = realtimeSync.subscribeToUserInvites(uname, invite => {
-      if (!isUnmounted) {
-        sounds.playMultiplayerWordScore(2, 0);
-        setLiveRoomInvite(invite);
-      }
-    });
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') connectPresenceSocket();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', connectPresenceSocket);
 
     let cleanupNative: (() => void) | null = null;
     initializeIOSNativePlatform({
@@ -480,7 +513,10 @@ export default function App() {
 
     return () => {
       isUnmounted = true;
-      unsubCloudInvites();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', connectPresenceSocket);
+      clearFriendsSnapshot();
       cleanupNative?.();
       try {
         presenceWsRef.current?.close();
@@ -490,6 +526,16 @@ export default function App() {
       presenceWsRef.current = null;
     };
   }, [activeProfile?.username, activeProfile?.authToken]);
+
+  const dismissServerRoomInvite = (invite: RoomInviteNotification | null) => {
+    const uname = activeProfile?.username;
+    if (!invite || !uname) return;
+    void apiFetch('/api/friends/invites/dismiss', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uname, inviteId: invite.id, roomCode: invite.roomCode })
+    }).catch(() => null);
+  };
 
   const handleToggleMute = () => {
     const next = !isMuted;
@@ -1000,6 +1046,7 @@ export default function App() {
               onClick={() => {
                 sounds.playVictory();
                 const code = liveRoomInvite.roomCode;
+                dismissServerRoomInvite(liveRoomInvite);
                 setLiveRoomInvite(null);
                 setPendingJoinRoomCode(code);
                 setCurrentScreen('ONLINE_JOIN');
@@ -1010,7 +1057,10 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setLiveRoomInvite(null)}
+              onClick={() => {
+                dismissServerRoomInvite(liveRoomInvite);
+                setLiveRoomInvite(null);
+              }}
               className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
             >
               تجاهل
