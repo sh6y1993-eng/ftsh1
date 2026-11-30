@@ -916,7 +916,7 @@ async function runSuite() {
       })
     );
     const blindMsg = await wsCardA.waitFor(m => m.type === 'BATTLE_CARD_APPLIED' && m.payload?.cardId === 'CARD_BLIND_WORDS');
-    // Second consecutive use of the same card within 1 minute is refused by the server (cooldown)
+    // Second consecutive use of the same card within 2 minutes is refused by the server (cooldown)
     wsCardA.send(
       JSON.stringify({
         type: 'USE_BATTLE_CARD',
@@ -924,7 +924,7 @@ async function runSuite() {
       })
     );
     const blindMsg2 = await wsCardA.waitFor(
-      m => m.type === 'BATTLE_CARD_COOLDOWN' && m.payload?.cardId === 'CARD_BLIND_WORDS' && m.payload?.remainingSeconds > 50
+      m => m.type === 'BATTLE_CARD_COOLDOWN' && m.payload?.cardId === 'CARD_BLIND_WORDS' && m.payload?.remainingSeconds > 100
     );
     wsCardA.send(
       JSON.stringify({

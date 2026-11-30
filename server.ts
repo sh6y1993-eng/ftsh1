@@ -1183,7 +1183,7 @@ interface ActiveRoom {
   speedLastTimeoutTriggerSeq?: number;
   speedTurnClaimLockSeq?: number;
   playerDeadlines?: Record<string, number>;
-  /** playerId -> cardId -> last use timestamp (battle cards are limited to one use per card every minute) */
+  /** playerId -> cardId -> last use timestamp (battle cards are limited to one use per card every 2 minutes) */
   battleCardLastUsedAt?: Record<string, Record<string, number>>;
   secretRevealedLetters?: Record<string, { row: number; col: number; label?: string; word: string }[]>;
   roundNumber: number;
@@ -1365,7 +1365,7 @@ const WAITING_ROOM_RECONNECT_GRACE_MS = Math.max(
 const RESTORED_PLAYING_ROOM_ABANDON_MS = 10 * 60 * 1000;
 const RESTORED_ROOM_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const DUPLICATE_CREATE_WINDOW_MS = 20 * 1000;
-const BATTLE_CARD_COOLDOWN_MS = 60 * 1000;
+const BATTLE_CARD_COOLDOWN_MS = 2 * 60 * 1000;
 const ACTIVE_ROOMS_SNAPSHOT_INTERVAL_MS = 5000;
 const waitingRoomRemovalTimers = new Map<string, NodeJS.Timeout>();
 // Server-authoritative Solo Stage sessions
@@ -7992,7 +7992,7 @@ wss.on('connection', (ws, req) => {
             break;
           }
 
-          // Each card can be used once every minute per player (server-enforced)
+          // Each card can be used once every 2 minutes per player (server-enforced)
           if (!room.battleCardLastUsedAt) room.battleCardLastUsedAt = {};
           const senderCardUses = (room.battleCardLastUsedAt[verifiedPlayerId] ||= {});
           const sinceLastUse = Date.now() - (Number(senderCardUses[cardId]) || 0);
