@@ -36,7 +36,7 @@ import {
 } from '../services/supabaseClient';
 import { resolveWebSocketUrl } from '../utils/iosNative';
 
-const BATTLE_CARD_COOLDOWN_SECONDS = 120;
+const BATTLE_CARD_COOLDOWN_SECONDS = 60;
 
 interface OnlineGameScreenProps {
   initialRoom: OnlineRoom;
@@ -173,7 +173,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
   const [myShieldActive, setMyShieldActive] = useState(false);
   const [oppShields, setOppShields] = useState<Record<string, boolean>>({});
   const [oppDebuffs, setOppDebuffs] = useState<Record<string, { label: string; seconds: number }>>({});
-  // Seconds left before each battle card can be used again (server enforces 2 minutes per card)
+  // Seconds left before each battle card can be used again (server enforces 1 minute per card)
   const [cardCooldowns, setCardCooldowns] = useState<Record<string, number>>({});
   const hasCardCooldown = Object.keys(cardCooldowns).length > 0;
 
@@ -1195,7 +1195,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
             });
           }
         } else if (type === 'BATTLE_CARD_COOLDOWN') {
-          // Server is the source of truth for the 2-minute card limit
+          // Server is the source of truth for the 1-minute card limit
           if (payload?.cardId && Number(payload?.remainingSeconds) > 0) {
             setCardCooldowns(prev => ({ ...prev, [payload.cardId]: Number(payload.remainingSeconds) }));
           }
@@ -2460,7 +2460,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     }
   };
 
-  // Trigger an Online Battle Card (free for all players; each card once every 2 minutes)
+  // Trigger an Online Battle Card (free for all players; each card once every minute)
   const handleUseBattleCard = (cardId: BattleCardId) => {
     if (gameFinished || (cardCooldowns[cardId] || 0) > 0) return;
     const cardDef = BATTLE_CARD_ITEMS.find(c => c.id === cardId);
@@ -3008,7 +3008,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
             <Shield className="w-4 h-4 text-amber-400" />
             <span>كروت التحدي الأونلاين:</span>
             <span className="px-2 py-0.5 rounded-full bg-slate-800 text-cyan-300 text-[10px]">
-              كل كرت مرة كل دقيقتين
+              كل كرت مرة كل دقيقة
             </span>
           </div>
           <span className="sm:hidden px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 text-[10px] font-black">
