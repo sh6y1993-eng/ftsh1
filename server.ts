@@ -692,7 +692,7 @@ function ensureSeedUsers(state: DatabaseState) {
         ...seed,
         passwordHash: hashPasswordScrypt(seed.passwordHash || '123456')
       };
-    } else if (!Array.isArray(state.users[uname].friends)) {
+    } else if (state.users[uname] && !Array.isArray(state.users[uname].friends)) {
       state.users[uname].friends = seed.friends || [];
     }
   });
