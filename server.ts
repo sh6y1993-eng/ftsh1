@@ -3806,22 +3806,30 @@ app.get('/api/unified-daily/today', (req, res) => {
     });
   }
 
+  // Personal daily state (attempt, found words, streak) is served only to the verified session
+  // owner. The `username` query / x-user-id header can never select whose data is returned:
+  // a signed session decides. Clients (including installed builds) only read `challenge`, so the
+  // full user record that used to be attached here is no longer returned to anyone.
   const tokenPayload = verifyAuthToken(extractTokenFromRequest(req));
-  const rawUser = tokenPayload?.username || (req.query.username as string) || (req.headers['x-user-id'] as string) || 'ahmad_kwt';
-  const cleanUser = normalizeUsername(rawUser) || 'ahmad_kwt';
+  const ownerClean = normalizeUsername(tokenPayload?.username || '');
+  const owner = ownerClean ? db.users[ownerClean] : undefined;
   const nowMs = getAuthoritativeDailyNowMs(req);
 
-  if (db.users[cleanUser]) {
-    ensureUserFields(db.users[cleanUser]);
+  if (owner) {
+    ensureUserFields(owner);
+    const payload = buildUnifiedDailyPayloadForUser(db, ownerClean, nowMs);
+    saveDatabase(db);
+    return res.json({ success: true, challenge: payload });
   }
 
-  const payload = buildUnifiedDailyPayloadForUser(db, cleanUser, nowMs);
-  saveDatabase(db);
-  res.json({
-    success: true,
-    challenge: payload,
-    user: db.users[cleanUser] ? sanitizeUserForClient(db.users[cleanUser]) : undefined
-  });
+  // No valid session: today's shared board only, built on a throwaway streak table so that
+  // anonymous requests neither reveal nor create any player's daily records.
+  const publicPayload = buildUnifiedDailyPayloadForUser(
+    { ...db, unifiedDailyStreaks: {} },
+    '__anonymous_daily_viewer__',
+    nowMs
+  );
+  res.json({ success: true, challenge: publicPayload });
 });
 
 app.post('/api/unified-daily/start', (req, res) => {
