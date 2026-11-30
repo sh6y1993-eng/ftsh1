@@ -448,6 +448,21 @@ export function createAuthToken(username: string, userId: string): string {
 /**
  * Verifies an HMAC-SHA256 signed authentication token and checks token freshness (TTL).
  */
+// Accounts whose sessions are refused (e.g. locked demo accounts that still use a public default password)
+const lockedAccountUsernames = new Set<string>();
+
+export function setLockedAccountUsernames(usernames: Iterable<string>): void {
+  lockedAccountUsernames.clear();
+  for (const name of usernames) {
+    const clean = normalizeUsernameClean(name);
+    if (clean) lockedAccountUsernames.add(clean);
+  }
+}
+
+export function isLockedAccountUsername(raw?: string | null): boolean {
+  return lockedAccountUsernames.has(normalizeUsernameClean(raw || ''));
+}
+
 export function verifyAuthToken(rawToken?: string | null): VerifiedTokenPayload | null {
   if (!rawToken || typeof rawToken !== 'string') return null;
   const trimmed = rawToken.replace(/^Bearer\s+/i, '').trim();
@@ -472,6 +487,9 @@ export function verifyAuthToken(rawToken?: string | null): VerifiedTokenPayload 
       return null;
     }
     if (Date.now() - parsed.iat > TOKEN_MAX_AGE_MS) {
+      return null;
+    }
+    if (lockedAccountUsernames.has(normalizeUsernameClean(parsed.username))) {
       return null;
     }
     return {
