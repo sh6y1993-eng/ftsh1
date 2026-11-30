@@ -1411,8 +1411,14 @@ function getUserOnlineStatusInfo(username: string): {
   };
 }
 
-function buildFriendSummary(u: UserRecord) {
+/**
+ * Public summary of a player as seen by `viewerClean`.
+ * The live room code/name is shown only to mutual friends: private rooms are joined by code,
+ * so revealing it to strangers (search, suggestions, requests) would let them walk in uninvited.
+ */
+function buildFriendSummary(u: UserRecord, viewerClean?: string) {
   const statusInfo = getUserOnlineStatusInfo(u.username);
+  const canSeeRoom = Boolean(viewerClean) && isMutualFriend(viewerClean, u.username);
   return {
     id: u.id,
     username: u.username,
@@ -1422,8 +1428,8 @@ function buildFriendSummary(u: UserRecord) {
     xp: u.xp || 0,
     multiplayerWins: u.multiplayerWins || 0,
     onlineStatus: statusInfo.onlineStatus,
-    activeRoomCode: statusInfo.activeRoomCode,
-    activeRoomName: statusInfo.activeRoomName,
+    activeRoomCode: canSeeRoom ? statusInfo.activeRoomCode : undefined,
+    activeRoomName: canSeeRoom ? statusInfo.activeRoomName : undefined,
     lastSeenAt: statusInfo.lastSeenAt
   };
 }
@@ -1604,7 +1610,7 @@ function getFriendsPayloadForUser(username: string) {
     .filter(fName => fName && fName !== clean && !blockedSet.has(fName))
     .map(fName => db.users[fName])
     .filter((f): f is UserRecord => Boolean(f))
-    .map(f => buildFriendSummary(f))
+    .map(f => buildFriendSummary(f, clean))
     .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp);
 
   // Drop expired / orphaned / blocked friend requests
@@ -1616,7 +1622,7 @@ function getFriendsPayloadForUser(username: string) {
   );
   const toRequestSummary = (entry: FriendRequestEntry) => {
     const other = db.users[normalizeUsername(entry.username)];
-    return other ? { ...buildFriendSummary(other), requestedAt: entry.createdAt } : null;
+    return other ? { ...buildFriendSummary(other, clean), requestedAt: entry.createdAt } : null;
   };
   const incomingRequests = user.incomingFriendRequests
     .map(toRequestSummary)
@@ -1642,7 +1648,7 @@ function getFriendsPayloadForUser(username: string) {
       const uClean = normalizeUsername(u.username);
       return !excluded.has(uClean) && !blockedSet.has(uClean) && !isInternalAccountUsername(uClean);
     })
-    .map(u => ({ ...buildFriendSummary(u), requestStatus: 'NONE' as const }))
+    .map(u => ({ ...buildFriendSummary(u, clean), requestStatus: 'NONE' as const }))
     .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp);
   const suggestions = [...incomingAsSuggestions, ...otherSuggestions].slice(0, 12);
 
@@ -4552,7 +4558,7 @@ app.get('/api/friends/search', (req, res) => {
     .map(({ user: u }) => {
       const relation = getFriendRelationStatus(cleanUser, u);
       return {
-        ...buildFriendSummary(u),
+        ...buildFriendSummary(u, cleanUser),
         isFriend: relation === 'FRIEND',
         requestStatus: relation
       };
@@ -4561,10 +4567,6 @@ app.get('/api/friends/search', (req, res) => {
   res.json({ success: true, results });
 });
 
-/**
- * Sends a friend request. If the target already sent us a request, the
- * friendship is accepted immediately (mutual intent).
- */
 /**
  * Response for a request that is still waiting for the other player's approval.
  *
@@ -4599,6 +4601,10 @@ function sendPendingFriendRequestResponse(
   });
 }
 
+/**
+ * Sends a friend request. If the target already sent us a request, the
+ * friendship is accepted immediately (mutual intent).
+ */
 function handleFriendRequestSend(req: express.Request, res: express.Response, legacyClient = false) {
   const { username, friendUsername, targetUsername } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
@@ -4632,14 +4638,13 @@ function handleFriendRequestSend(req: express.Request, res: express.Response, le
   ensureUserFields(user);
   ensureUserFields(targetUser);
 
+  if (listHasUsername(user.friends, targetClean) && !listHasUsername(targetUser.friends, cleanUser)) {
+    // Legacy one-way entry: the other player never agreed (or removed us). Drop the stale entry
+    // and continue as a normal friend request instead of silently re-creating the friendship.
+    user.friends = (user.friends || []).filter(f => normalizeUsername(f) !== targetClean);
+  }
+
   if (listHasUsername(user.friends, targetClean)) {
-    // Repair legacy one-way friendships so both sides see each other
-    if (!listHasUsername(targetUser.friends, cleanUser)) {
-      makeMutualFriends(user, targetUser);
-      saveDatabase(db);
-      pushPresenceToUser(cleanUser);
-      pushPresenceToUser(targetClean);
-    }
     return res.status(400).json({
       success: false,
       code: 'ALREADY_FRIENDS',
@@ -4656,14 +4661,14 @@ function handleFriendRequestSend(req: express.Request, res: express.Response, le
     saveDatabase(db);
     sendToUserSockets(targetClean, {
       type: 'FRIEND_REQUEST_ACCEPTED',
-      payload: { by: buildFriendSummary(user) }
+      payload: { by: buildFriendSummary(user, targetClean) }
     });
     pushPresenceToUser(cleanUser);
     pushPresenceToUser(targetClean);
     return res.json({
       success: true,
       status: 'ACCEPTED',
-      addedFriend: buildFriendSummary(targetUser),
+      addedFriend: buildFriendSummary(targetUser, cleanUser),
       user: sanitizeUserForClient(user),
       ...getFriendsPayloadForUser(cleanUser)
     });
@@ -4672,7 +4677,7 @@ function handleFriendRequestSend(req: express.Request, res: express.Response, le
   if (hasFriendRequest(user.outgoingFriendRequests, targetClean)) {
     return sendPendingFriendRequestResponse(res, legacyClient, {
       status: 'ALREADY_REQUESTED',
-      requestedFriend: buildFriendSummary(targetUser),
+      requestedFriend: buildFriendSummary(targetUser, cleanUser),
       user: sanitizeUserForClient(user),
       ...getFriendsPayloadForUser(cleanUser)
     });
@@ -4702,7 +4707,7 @@ function handleFriendRequestSend(req: express.Request, res: express.Response, le
 
   const deliveredLive = sendToUserSockets(targetClean, {
     type: 'FRIEND_REQUEST_RECEIVED',
-    payload: { from: { ...buildFriendSummary(user), requestedAt: now } }
+    payload: { from: { ...buildFriendSummary(user, targetClean), requestedAt: now } }
   });
   pushPresenceToUser(cleanUser);
   pushPresenceToUser(targetClean);
@@ -4710,7 +4715,7 @@ function handleFriendRequestSend(req: express.Request, res: express.Response, le
   sendPendingFriendRequestResponse(res, legacyClient, {
     status: 'REQUEST_SENT',
     deliveredLive,
-    requestedFriend: buildFriendSummary(targetUser),
+    requestedFriend: buildFriendSummary(targetUser, cleanUser),
     user: sanitizeUserForClient(user),
     ...getFriendsPayloadForUser(cleanUser)
   });
@@ -4732,7 +4737,6 @@ app.post('/api/friends/requests/accept', (req, res) => {
   ensureUserFields(user);
 
   if (!fromClean || !fromUser || !hasFriendRequest(user.incomingFriendRequests, fromClean)) {
-    if (fromUser) clearFriendRequestsBetween(user, fromUser);
     return res.status(404).json({ success: false, code: 'REQUEST_NOT_FOUND', error: 'طلب الصداقة غير موجود أو انتهت صلاحيته' });
   }
   if (isUserBlockedEitherWay(cleanUser, fromClean)) {
@@ -4749,7 +4753,7 @@ app.post('/api/friends/requests/accept', (req, res) => {
   saveDatabase(db);
   sendToUserSockets(fromClean, {
     type: 'FRIEND_REQUEST_ACCEPTED',
-    payload: { by: buildFriendSummary(user) }
+    payload: { by: buildFriendSummary(user, fromClean) }
   });
   pushPresenceToUser(cleanUser);
   pushPresenceToUser(fromClean);
@@ -4757,7 +4761,7 @@ app.post('/api/friends/requests/accept', (req, res) => {
   res.json({
     success: true,
     status: 'ACCEPTED',
-    addedFriend: buildFriendSummary(fromUser),
+    addedFriend: buildFriendSummary(fromUser, cleanUser),
     user: sanitizeUserForClient(user),
     ...getFriendsPayloadForUser(cleanUser)
   });

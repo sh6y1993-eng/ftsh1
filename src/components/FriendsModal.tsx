@@ -277,7 +277,9 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
       let data = await readJson(res);
       // Older server (e.g. during a staged rollout) has no /api/friends/request yet:
       // fall back to the legacy endpoint, which adds the friend immediately there.
-      if (res && (res.status === 404 || !isJsonResponse(res))) {
+      // Only a genuine 404 means "endpoint missing": a 502/503 HTML page during a restart must not
+      // be mistaken for an old server.
+      if (res && res.status === 404) {
         res = await postJson('/api/friends/add', { username: myUsername, friendUsername: rawTarget });
         data = await readJson(res);
         if (res?.ok && data?.success && !data.status) {

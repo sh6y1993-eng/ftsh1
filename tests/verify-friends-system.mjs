@@ -449,6 +449,48 @@ async function run() {
     check('Invite: WS-sent invite also pruned after room closes', !listC3.data.pendingInvites?.some(i => i.roomCode === code));
   }
 
+  // ---------------------------------------------------------------- PRIVATE ROOM CODE VISIBILITY
+  {
+    // A (friend of B, not of D) waits in a private room
+    const privRoom = await api('/api/rooms/create', 'POST', {
+      roomName: 'غرفة سرية',
+      player: { id: `p_priv_${ts}`, username: A, displayName: 'لاعب ألف', avatar: '' },
+      isPublic: false
+    }, tA);
+    const privCode = privRoom.data.room?.code;
+    const strangerSearch = await api(`/api/friends/search?q=${A}`, 'GET', null, tD);
+    const strangerHit = strangerSearch.data.results?.find(r => r.username === A);
+    const strangerSugg = (await api(`/api/friends?username=${D}`, 'GET', null, tD)).data.suggestions?.find(s => s.username === A);
+    check(
+      'Privacy: non-friends never receive a private room code (search + suggestions)',
+      Boolean(privCode) && strangerHit && !strangerHit.activeRoomCode && !strangerHit.activeRoomName &&
+        (!strangerSugg || (!strangerSugg.activeRoomCode && !strangerSugg.activeRoomName)),
+      `search code=${strangerHit?.activeRoomCode}, suggestion code=${strangerSugg?.activeRoomCode}`
+    );
+    const friendView = (await api(`/api/friends?username=${B}`, 'GET', null, tB)).data.friends?.find(f => f.username === A);
+    check('Privacy: mutual friends still see the room code (join button keeps working)', friendView?.activeRoomCode === privCode);
+
+    // D sends a request to A: the request summary A receives must not leak D's room either, and vice versa
+    const dRoom = await api('/api/rooms/create', 'POST', {
+      roomName: 'غرفة دال',
+      player: { id: `p_d_${ts}`, username: D, displayName: 'لاعب دال', avatar: '' },
+      isPublic: false
+    }, tD);
+    await api('/api/friends/request', 'POST', { username: D, friendUsername: A }, tD);
+    const aIncoming = (await api(`/api/friends?username=${A}`, 'GET', null, tA)).data.incomingRequests?.find(r => r.username === D);
+    check('Privacy: friend-request summaries hide the requester room code', aIncoming && !aIncoming.activeRoomCode, `code=${aIncoming?.activeRoomCode}`);
+
+    // Accepting a request that does not exist must not cancel the caller's own outgoing request
+    const wrongAccept = await api('/api/friends/requests/accept', 'POST', { username: D, fromUsername: A }, tD);
+    const dOut = (await api(`/api/friends?username=${D}`, 'GET', null, tD)).data.outgoingRequests?.some(r => r.username === A);
+    const aIn = (await api(`/api/friends?username=${A}`, 'GET', null, tA)).data.incomingRequests?.some(r => r.username === D);
+    check('Request: accepting a non-existent request (404) leaves the caller\'s outgoing request intact', wrongAccept.status === 404 && dOut && aIn);
+
+    await api('/api/friends/requests/cancel', 'POST', { username: D, toUsername: A }, tD);
+    await api('/api/rooms/leave', 'POST', { code: privCode, playerId: `p_priv_${ts}`, username: A }, tA);
+    await api('/api/rooms/leave', 'POST', { code: dRoom.data.room?.code, playerId: `p_d_${ts}`, username: D }, tD);
+  }
+
   // ---------------------------------------------------------------- REMOVE & BLOCK
   {
     const room2 = await api('/api/rooms/create', 'POST', {
