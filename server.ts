@@ -2430,11 +2430,44 @@ app.post('/api/auth/delete-account', async (req, res) => {
   });
 });
 
-app.get('/api/users', (_req, res) => {
-  const usersList = Object.values(db.users).map(u => {
-    ensureUserFields(u);
-    return sanitizeUserForClient(u);
+// Public player directory used by the leaderboard and profile screens (including app builds
+// already installed on devices). It must only expose public game stats: never emails, coins,
+// friends, block lists, purchases, daily challenge state or recovery data.
+const PUBLIC_DIRECTORY_EXCLUDED_PREFIXES = ['room_cache_', 'social_cache_', 'sec_user_', 'test_iso_', 'audit_p'];
+
+function toPublicPlayerProfile(u: UserRecord) {
+  const publicLevels: Record<string, { stars: number }> = {};
+  Object.entries(u.completedLevels || {}).forEach(([key, value]) => {
+    publicLevels[key] = { stars: Number(value?.stars) || 0 };
   });
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName,
+    avatar: u.avatar,
+    level: u.level || 1,
+    xp: u.xp || 0,
+    multiplayerWins: u.multiplayerWins || 0,
+    multiplayerLosses: u.multiplayerLosses || 0,
+    totalScore: u.totalScore || 0,
+    totalWordsFound: u.totalWordsFound || 0,
+    completedLevelsCount: Object.keys(publicLevels).length,
+    selectedTitle: u.selectedTitle,
+    // Stars only (the leaderboard sums them); best times, scores and dates stay private
+    completedLevels: publicLevels
+  };
+}
+
+app.get('/api/users', (_req, res) => {
+  const usersList = Object.values(db.users)
+    .filter(u => {
+      const clean = normalizeUsername(u.username);
+      return clean && !PUBLIC_DIRECTORY_EXCLUDED_PREFIXES.some(prefix => clean.startsWith(prefix));
+    })
+    .map(u => {
+      ensureUserFields(u);
+      return toPublicPlayerProfile(u);
+    });
   res.json({ success: true, users: usersList });
 });
 
