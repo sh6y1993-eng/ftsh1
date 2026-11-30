@@ -21,6 +21,8 @@ metadata.json
 data/database.json
 data/test-database.json
 data/backups/
+data/active-rooms.json
+data/active-rooms.json.tmp*
 backups/
 *.tar.gz
 

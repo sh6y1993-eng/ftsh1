@@ -883,51 +883,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         return;
       }
 
-      // If backend was unreachable (e.g. on Vercel where /api/rooms/create gives 404):
-      const fallbackCode = generateFiveCharCode(wantPublic ? 'PUB' : 'KWT');
-      const diffCfg = getOnlineDifficultyConfig(difficulty);
-      const localRoom: OnlineRoom = {
-        code: fallbackCode,
-        roomName: cleanRoomName,
-        hostId: currentPlayer.id,
-        isPublic: wantPublic,
-        maxPlayers,
-        gameMode: chosenMode,
-        difficulty,
-        usedWords: [],
-        speedTurnSeconds: chosenMode === 'SPEED_REVEAL_20S' ? 20 : undefined,
-        roundNumber: 1,
-        stagesCount,
-        categoryId: selectedCategory,
-        levelNumber: 1,
-        gridSize: diffCfg.gridSize,
-        words: [],
-        grid: [],
-        wordPlacements: [],
-        players: {
-          [currentPlayer.id]: {
-            ...currentPlayer,
-            isHost: true,
-            score: 0,
-            totalScore: 0,
-            wordsFound: [],
-            streak: 0,
-            roundWins: 0,
-            color: ONLINE_PLAYER_COLORS[0],
-            isReady: true,
-            connected: true,
-            lastActive: Date.now(),
-            lastPing: Date.now()
-          }
-        },
-        state: 'WAITING',
-        createdAt: Date.now(),
-        chatMessages: []
-      };
-      await saveRoomLocally(localRoom);
-      completed = true;
-      setActiveRoom(localRoom);
-      setErrorMsg('');
+      // Never create a local-only room: other players could not find its code on the server
+      // ("الغرفة غير موجودة"). Ask the player to retry instead.
+      setErrorMsg('تعذر إنشاء الغرفة الآن. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.');
       setIsSubmitting(false);
       void fetchPublicRooms();
     }, 450);
@@ -1243,49 +1201,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         return;
       }
     } catch {
-      // Netlify/Vercel static fallback
+      // Server unreachable: fall through to the error below
     }
 
-    const diffCfg = getOnlineDifficultyConfig(difficulty);
-    const localRoom: OnlineRoom = {
-      code: cleanCode,
-      roomName: `غرفة ${defaultFirstName}`,
-      hostId: getPlayerPayload().id,
-      isPublic: true,
-      maxPlayers,
-      gameMode: 'WORD_RACE',
-      difficulty,
-      usedWords: [],
-      roundNumber: 1,
-      stagesCount,
-      categoryId: selectedCategory,
-      levelNumber: 1,
-      gridSize: diffCfg.gridSize,
-      words: [],
-      grid: [],
-      wordPlacements: [],
-      players: {
-        [getPlayerPayload().id]: {
-          ...getPlayerPayload(),
-          isHost: true,
-          score: 0,
-          totalScore: 0,
-          wordsFound: [],
-          streak: 0,
-          roundWins: 0,
-          color: ONLINE_PLAYER_COLORS[0],
-          isReady: true,
-          connected: true,
-          lastActive: Date.now(),
-          lastPing: Date.now()
-        }
-      },
-      state: 'WAITING',
-      createdAt: Date.now(),
-      chatMessages: []
-    };
-    saveRoomLocally(localRoom);
-    setActiveRoom(localRoom);
+    // Never create a local-only room: other players could not join a code the server does not know
+    setErrorMsg('تعذر إنشاء الغرفة الآن. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.');
     setIsSubmitting(false);
   };
 

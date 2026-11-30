@@ -29,7 +29,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
     onStart(targetScreen);
   }, [onStart, targetScreen]);
 
-  // Real readiness checks: artwork image preload + fonts + /api/health check
+  // Real readiness checks: artwork image preload + fonts + /health check
   useEffect(() => {
     let cancelled = false;
     let imageDone = false;
@@ -86,7 +86,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
       }
     }, 1500);
 
-    fetch(resolveApiUrl('/api/health'), {
+    fetch(resolveApiUrl('/health'), {
       cache: 'no-store',
       signal: controller?.signal
     })

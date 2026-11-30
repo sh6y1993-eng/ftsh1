@@ -75,6 +75,7 @@ import {
   startPeriodicBackupSchedule,
   saveDatabaseStateWithRollback,
   resolvePersistentDataDir,
+  atomicWriteJsonFile,
   DatabasePersistenceError
 } from './src/engine/databasePersistence.ts';
 import type {
@@ -1311,8 +1312,186 @@ const allLobbySockets = new Set<WebSocket>();
 const userPresenceSockets = new Map<string, Set<WebSocket>>();
 const userLastSeen = new Map<string, number>();
 const pendingRoomInvites: Record<string, ServerRoomInvite[]> = {};
+
+// ---------------------------------------------------------------------------
+// Room lifecycle hardening: waiting-room reconnect grace, duplicate-create guard,
+// and persistence of live rooms on the persistent disk (survives deploys/restarts).
+// ---------------------------------------------------------------------------
+// Phones close sockets as soon as the app goes to the background (e.g. to share the room
+// code on WhatsApp). Keep the seat for a while instead of deleting the room immediately.
+const WAITING_ROOM_RECONNECT_GRACE_MS = Math.max(
+  15000,
+  Number(process.env.FATTESHHA_WAITING_ROOM_GRACE_MS) || 3 * 60 * 1000
+);
+const RESTORED_PLAYING_ROOM_ABANDON_MS = 10 * 60 * 1000;
+const RESTORED_ROOM_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const DUPLICATE_CREATE_WINDOW_MS = 20 * 1000;
+const ACTIVE_ROOMS_SNAPSHOT_INTERVAL_MS = 5000;
+const waitingRoomRemovalTimers = new Map<string, NodeJS.Timeout>();
 // Server-authoritative Solo Stage sessions
 const activeStageSessions: Record<string, ActiveStageSession> = {};
+
+
+function isBotPlayerId(id?: string): boolean {
+  return String(id || '').startsWith('bot_');
+}
+
+/** Removes a player from a WAITING room, re-assigning the host or deleting the empty room. */
+function removePlayerFromWaitingRoom(code: string, playerId: string) {
+  const room = activeRooms[code];
+  if (!room) return;
+  delete room.players[playerId];
+  roomSockets[code]?.delete(playerId);
+  const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+  if (humans.length === 0) {
+    clearRoomBotTimers(code);
+    clearRoomSpeedTimer(code);
+    delete activeRooms[code];
+    delete roomSockets[code];
+  } else {
+    if (room.hostId === playerId || !room.players[room.hostId]) {
+      const nextHost = humans.find(p => p.connected) || humans[0];
+      room.hostId = nextHost.id;
+      Object.values(room.players).forEach(p => {
+        p.isHost = p.id === nextHost.id;
+      });
+    }
+    broadcastToRoom(code, { type: 'ROOM_UPDATED', payload: { room: sanitizeRoomForClient(room) } });
+  }
+  broadcastPublicRooms();
+  broadcastPresenceUpdate();
+}
+
+/** Frees a disconnected player's waiting-room seat only if they have not come back in time. */
+function scheduleWaitingRoomRemoval(code: string, playerId: string, delayMs = WAITING_ROOM_RECONNECT_GRACE_MS) {
+  const key = `${code}:${playerId}`;
+  const previous = waitingRoomRemovalTimers.get(key);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    waitingRoomRemovalTimers.delete(key);
+    const room = activeRooms[code];
+    if (!room || room.state !== 'WAITING') return;
+    const player = room.players[playerId];
+    if (!player || player.connected) return;
+    removePlayerFromWaitingRoom(code, playerId);
+  }, delayMs);
+  timer.unref?.();
+  waitingRoomRemovalTimers.set(key, timer);
+}
+
+/** Deletes a restored PLAYING room if nobody reconnected to it. */
+function scheduleAbandonedPlayingRoomCleanup(code: string, delayMs = RESTORED_PLAYING_ROOM_ABANDON_MS) {
+  const timer = setTimeout(() => {
+    const room = activeRooms[code];
+    if (!room || room.state !== 'PLAYING') return;
+    const anyoneConnected = Object.values(room.players).some(p => !isBotPlayerId(p.id) && p.connected);
+    if (anyoneConnected) return;
+    clearRoomBotTimers(code);
+    clearRoomSpeedTimer(code);
+    delete activeRooms[code];
+    delete roomSockets[code];
+    broadcastPublicRooms();
+    broadcastPresenceUpdate();
+  }, delayMs);
+  timer.unref?.();
+}
+
+/** Starts the SPEED_REVEAL deadline ticker for an existing match without resetting its turn state. */
+function ensureSpeedRoomTicker(code: string) {
+  if (roomSpeedTimers[code]) return;
+  roomSpeedTimers[code] = setInterval(() => {
+    const current = activeRooms[code];
+    if (!current || current.state !== 'PLAYING' || current.gameMode !== 'SPEED_REVEAL_20S') {
+      clearRoomSpeedTimer(code);
+      return;
+    }
+    evaluateSpeedModeDeadlines(current, Date.now());
+  }, 500);
+}
+
+/**
+ * Returns the host's own just-created WAITING room when the same create request arrives twice
+ * (clients send ROOM_CREATE over WebSocket and fall back to REST after 450 ms). Without this the
+ * host could end up sharing the code of a second, different room.
+ */
+function findRecentDuplicateRoomCreate(
+  username: string,
+  playerId: string,
+  isPublic: boolean,
+  gameMode: string,
+  isTestIsolated: boolean
+): ActiveRoom | null {
+  const clean = normalizeUsername(username);
+  const now = Date.now();
+  for (const room of Object.values(activeRooms)) {
+    if (!room || room.state !== 'WAITING' || Boolean(room.isTestIsolatedRoom) !== isTestIsolated) continue;
+    if (now - (Number(room.createdAt) || 0) > DUPLICATE_CREATE_WINDOW_MS) continue;
+    if (Boolean(room.isPublic) !== Boolean(isPublic) || room.gameMode !== gameMode) continue;
+    if (room.hostId !== playerId || Object.keys(room.players).length !== 1) continue;
+    const host = room.players[room.hostId];
+    if (!host || normalizeUsername(host.username) !== clean) continue;
+    return room;
+  }
+  return null;
+}
+
+const ACTIVE_ROOMS_FILE = path.join(DATA_DIR, 'active-rooms.json');
+let lastActiveRoomsSnapshot = '';
+
+/** Persists live rooms next to the database so a deploy/restart does not wipe running games. */
+function persistActiveRoomsSnapshot(force = false) {
+  try {
+    const rooms = Object.values(activeRooms).filter(
+      r => r && r.code !== 'KWT55' && !r.isTestIsolatedRoom && r.state !== 'FINISHED'
+    );
+    const serialized = JSON.stringify(rooms);
+    if (!force && serialized === lastActiveRoomsSnapshot) return;
+    atomicWriteJsonFile(ACTIVE_ROOMS_FILE, { version: 1, savedAt: Date.now(), rooms });
+    lastActiveRoomsSnapshot = serialized;
+  } catch (err) {
+    console.warn('[ROOMS SNAPSHOT] Failed to persist active rooms:', (err as Error).message);
+  }
+}
+
+/** Restores rooms saved before the last shutdown. Players must reconnect (ROOM_REJOIN / rejoin). */
+function restoreActiveRoomsSnapshot() {
+  try {
+    if (!fs.existsSync(ACTIVE_ROOMS_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(ACTIVE_ROOMS_FILE, 'utf-8'));
+    const savedAt = Number(parsed?.savedAt) || Date.now();
+    const downtimeMs = Math.max(0, Date.now() - savedAt);
+    const rooms: ActiveRoom[] = Array.isArray(parsed?.rooms) ? parsed.rooms : [];
+    let restored = 0;
+    for (const room of rooms) {
+      if (!room?.code || activeRooms[room.code] || room.state === 'FINISHED') continue;
+      if (Date.now() - (Number(room.createdAt) || 0) > RESTORED_ROOM_MAX_AGE_MS) continue;
+      Object.values(room.players || {}).forEach(p => {
+        if (!isBotPlayerId(p.id)) p.connected = false;
+      });
+      // Pause SPEED_REVEAL turn clocks for the time the server was down
+      if (room.playerDeadlines) {
+        Object.keys(room.playerDeadlines).forEach(pid => {
+          room.playerDeadlines![pid] = Number(room.playerDeadlines![pid]) + downtimeMs;
+        });
+      }
+      activeRooms[room.code] = room;
+      roomSockets[room.code] = new Map();
+      restored++;
+      if (room.state === 'WAITING') {
+        Object.values(room.players).forEach(p => {
+          if (!isBotPlayerId(p.id)) scheduleWaitingRoomRemoval(room.code, p.id);
+        });
+      } else if (room.state === 'PLAYING') {
+        scheduleAbandonedPlayingRoomCleanup(room.code);
+      }
+    }
+    if (restored > 0) {
+      console.log(`[ROOMS RESTORED] ${restored} live room(s) restored from ${ACTIVE_ROOMS_FILE}`);
+    }
+  } catch (err) {
+    console.warn('[ROOMS RESTORE] Could not restore active rooms snapshot:', (err as Error).message);
+  }
+}
 
 function sanitizeRoomForClient(room: ActiveRoom, forPlayerId?: string): ActiveRoom & {
   myRevealedCells?: { row: number; col: number; label?: string; word: string }[];
@@ -5208,6 +5387,21 @@ app.post('/api/rooms/create', (req, res) => {
     });
   }
 
+  const duplicateRoom = findRecentDuplicateRoomCreate(
+    verified.username,
+    player.id,
+    Boolean(isPublic),
+    requestedMode,
+    isTestDbRequest(req)
+  );
+  if (duplicateRoom) {
+    return res.json({
+      success: true,
+      deduplicated: true,
+      room: sanitizeRoomForClient(duplicateRoom, player.id)
+    });
+  }
+
   const roomCode = generateServerRoomCode(isPublic ? 'PUB' : 'KWT');
   const cleanName = (roomName || `غرفة ${verified.user.displayName?.split(' ')[0] || 'أحمد'}`).trim();
   const resolvedDifficulty = normalizeOnlineDifficulty(difficulty);
@@ -5457,7 +5651,15 @@ function pickSecretLetterForBeneficiary(
   }
   if (candidates.length === 0) return null;
 
-  const picked = candidates[Math.floor(Math.random() * candidates.length)];
+  // Prefer cells no other player has been shown, so two players never get the same secret letter
+  const revealedToOthers = new Set<string>();
+  Object.entries(room.secretRevealedLetters || {}).forEach(([pid, cells]) => {
+    if (pid === beneficiaryId) return;
+    (cells || []).forEach(rc => revealedToOthers.add(`${rc.row},${rc.col}`));
+  });
+  const freshCandidates = candidates.filter(c => !revealedToOthers.has(`${c.row},${c.col}`));
+  const pool = freshCandidates.length > 0 ? freshCandidates : candidates;
+  const picked = pool[Math.floor(Math.random() * pool.length)];
   const cellEntry = {
     row: picked.row,
     col: picked.col,
@@ -7008,6 +7210,33 @@ wss.on('connection', (ws, req) => {
             break;
           }
 
+          const duplicateRoom = findRecentDuplicateRoomCreate(
+            verifiedUser,
+            player.id,
+            Boolean(isPublic),
+            requestedMode,
+            Boolean(
+              !isHostedRenderOrCloudEnvironment() &&
+                process.env.NODE_ENV !== 'production' &&
+                testDb.users[verifiedUser] &&
+                !prodDb.users[verifiedUser]
+            )
+          );
+          if (duplicateRoom) {
+            boundRoomCode = duplicateRoom.code;
+            boundPlayerId = player.id;
+            registerSocketUsername(verifiedUser);
+            duplicateRoom.players[player.id].connected = true;
+            duplicateRoom.players[player.id].lastPing = Date.now();
+            if (!roomSockets[duplicateRoom.code]) roomSockets[duplicateRoom.code] = new Map();
+            roomSockets[duplicateRoom.code].set(player.id, ws);
+            ws.send(JSON.stringify({
+              type: 'ROOM_CREATED',
+              payload: { room: sanitizeRoomForClient(duplicateRoom, player.id), deduplicated: true }
+            }));
+            break;
+          }
+
           const roomCode = generateServerRoomCode(isPublic ? 'PUB' : 'KWT');
           boundRoomCode = roomCode;
           boundPlayerId = player.id;
@@ -7508,6 +7737,7 @@ wss.on('connection', (ws, req) => {
           roomSockets[cleanCode].set(matchedPlayer.id, ws);
           if (room.gameMode === 'SPEED_REVEAL_20S' && room.state === 'PLAYING') {
             evaluateSpeedModeDeadlines(room, Date.now());
+            ensureSpeedRoomTicker(cleanCode);
           }
           if (room.state === 'PLAYING' && !roomBotTimers[cleanCode]) {
             const botRival = Object.values(room.players).find(p => p.id.startsWith('bot_rival_'));
@@ -7927,11 +8157,9 @@ wss.on('connection', (ws, req) => {
         });
 
         if (room.state === 'WAITING') {
-          delete room.players[boundPlayerId];
-          if (Object.keys(room.players).length === 0) {
-            delete activeRooms[boundRoomCode];
-            delete roomSockets[boundRoomCode];
-          }
+          // Keep the seat during the reconnect grace period (app backgrounded, network blip).
+          // An explicit leave (REST /api/rooms/leave or WS ROOM_LEAVE) still removes immediately.
+          scheduleWaitingRoomRemoval(boundRoomCode, boundPlayerId);
           broadcastPublicRooms();
         }
       }
@@ -7942,7 +8170,8 @@ wss.on('connection', (ws, req) => {
 });
 
 // Render / Cloud Health Check endpoint (must stay registered before SPA fallback)
-app.get('/health', (_req, res) => {
+// '/api/health' is kept for app builds that already shipped with that path
+app.get(['/health', '/api/health'], (_req, res) => {
   const dbReady = Boolean(prodDb && prodDb.users && typeof prodDb.users === 'object');
   res.status(dbReady ? 200 : 503).json({
     ok: dbReady,
@@ -8042,5 +8271,22 @@ async function startServer() {
     startPeriodicBackupSchedule(DB_FILE, { backupDir: BACKUP_DIR, testDbFile: TEST_DB_FILE });
   });
 }
+
+// Restore live rooms saved before the last deploy/restart, then keep the snapshot fresh
+restoreActiveRoomsSnapshot();
+const activeRoomsSnapshotTimer = setInterval(() => persistActiveRoomsSnapshot(), ACTIVE_ROOMS_SNAPSHOT_INTERVAL_MS);
+activeRoomsSnapshotTimer.unref?.();
+
+let isShuttingDown = false;
+function handleShutdownSignal(signal: string) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  // Render sends SIGTERM before replacing the instance on every deploy
+  console.log(`[SHUTDOWN] ${signal} received: saving live rooms before exit`);
+  persistActiveRoomsSnapshot(true);
+  process.exit(0);
+}
+process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
+process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
 
 startServer();
