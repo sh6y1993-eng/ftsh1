@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FriendProfileSummary,
+  FriendsSnapshot,
   PlayerProfile,
   RoomInviteNotification
 } from '../types/game';
@@ -20,11 +21,20 @@ import {
   Wifi,
   Flag,
   Ban,
-  ShieldOff
+  ShieldOff,
+  Clock,
+  UserCheck,
+  UserX
 } from 'lucide-react';
 import { sounds } from '../utils/audio';
 import { apiFetch as fetch } from '../services/supabaseClient';
-import { realtimeSync } from '../services/realtimeSync';
+import {
+  getLatestFriendsSnapshot,
+  normalizeFriendsSnapshot,
+  subscribeFriendsSnapshot,
+  FRIEND_REQUEST_EVENT,
+  FriendRequestEventDetail
+} from '../services/friendsEvents';
 import { ReportPlayerModal } from './ReportPlayerModal';
 
 interface FriendsModalProps {
@@ -40,14 +50,16 @@ interface FriendsModalProps {
   onUpdateUser?: (user: PlayerProfile) => void;
 }
 
+type SearchResult = FriendProfileSummary & { isFriend?: boolean };
+
+// Fallback polling only; live updates arrive over the presence WebSocket
+const FRIENDS_POLL_INTERVAL_MS = 15000;
+
 export const FriendsModal: React.FC<FriendsModalProps> = ({
   isOpen,
   onClose,
   currentUser,
   activeRoomCode,
-  activeRoomName,
-  activeCategoryId = 'kuwait_heritage',
-  activeStagesCount = 50,
   onJoinRoomCode,
   onCreatePrivateRoomAndInvite,
   onUpdateUser
@@ -55,9 +67,13 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   const [friends, setFriends] = useState<FriendProfileSummary[]>([]);
   const [suggestions, setSuggestions] = useState<FriendProfileSummary[]>([]);
   const [pendingInvites, setPendingInvites] = useState<RoomInviteNotification[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendProfileSummary[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendProfileSummary[]>([]);
   const [usernameInput, setUsernameInput] = useState('');
-  const [searchResults, setSearchResults] = useState<(FriendProfileSummary & { isFriend?: boolean })[]>([]);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [copiedMyUsername, setCopiedMyUsername] = useState(false);
   const [invitedUsernames, setInvitedUsernames] = useState<Record<string, boolean>>({});
@@ -66,141 +82,180 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   >([]);
   const [showBlockedList, setShowBlockedList] = useState(false);
   const [reportTarget, setReportTarget] = useState<{ username: string; displayName: string } | null>(null);
+  const searchSeqRef = useRef(0);
 
-  const myUsername = currentUser?.username || 'ahmad_kwt';
-  const myDisplayName = currentUser?.displayName || 'أحمد الكندري';
+  const myUsername = (currentUser?.username || '').trim();
+  const myClean = myUsername.replace(/^@+/, '').toLowerCase();
+
+  // Reset transient state when switching accounts
+  useEffect(() => {
+    setFriends([]);
+    setSuggestions([]);
+    setPendingInvites([]);
+    setIncomingRequests([]);
+    setOutgoingRequests([]);
+    setSearchResults([]);
+    setInvitedUsernames({});
+    setBlockedUsers([]);
+    setStatusMsg(null);
+  }, [myClean]);
 
   const isJsonResponse = (res: Response | null): res is Response =>
-    Boolean(res && res.ok && (res.headers.get('content-type') || '').includes('application/json'));
+    Boolean(res && (res.headers.get('content-type') || '').includes('application/json'));
+
+  const readJson = async (res: Response | null): Promise<any> =>
+    isJsonResponse(res) ? res.json().catch(() => null) : null;
+
+  const applySnapshot = useCallback((snapshot: FriendsSnapshot) => {
+    setFriends(snapshot.friends);
+    // Incoming requesters are listed first in server suggestions for legacy builds;
+    // this build shows them in the dedicated "incoming requests" section instead.
+    setSuggestions(snapshot.suggestions.filter(s => s.requestStatus !== 'INCOMING').slice(0, 8));
+    setPendingInvites(snapshot.pendingInvites);
+    setIncomingRequests(snapshot.incomingRequests);
+    setOutgoingRequests(snapshot.outgoingRequests);
+  }, []);
+
+  const applyServerPayload = useCallback(
+    (data: any) => {
+      if (!data) return;
+      if (
+        Array.isArray(data.friends) ||
+        Array.isArray(data.incomingRequests) ||
+        Array.isArray(data.outgoingRequests)
+      ) {
+        applySnapshot(normalizeFriendsSnapshot(data));
+      }
+      if (data.user && onUpdateUser) {
+        onUpdateUser(data.user);
+      }
+    },
+    [applySnapshot, onUpdateUser]
+  );
 
   const fetchFriendsData = useCallback(async () => {
+    if (!myUsername) return;
     try {
       setLoading(true);
-      const localFriends = currentUser?.friends || [];
-      const [friendsRes, blockedRes, cloudData] = await Promise.all([
+      const [friendsRes, blockedRes] = await Promise.all([
         fetch(`/api/friends?username=${encodeURIComponent(myUsername)}`).catch(() => null),
-        currentUser?.username
-          ? fetch(`/api/moderation/blocked?username=${encodeURIComponent(currentUser.username)}`).catch(
-              () => null
-            )
-          : Promise.resolve(null),
-        realtimeSync.fetchCloudFriendsAndSuggestions(myUsername, localFriends).catch(() => null)
+        fetch(`/api/moderation/blocked?username=${encodeURIComponent(myUsername)}`).catch(() => null)
       ]);
 
-      let serverFriends: FriendProfileSummary[] = [];
-      let serverSuggestions: FriendProfileSummary[] = [];
-      let serverInvites: RoomInviteNotification[] = [];
-
-      if (isJsonResponse(friendsRes)) {
-        const data = await friendsRes.json().catch(() => null);
-        if (data?.success) {
-          serverFriends = Array.isArray(data.friends) ? data.friends : [];
-          serverSuggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
-          serverInvites = Array.isArray(data.pendingInvites) ? data.pendingInvites : [];
-        }
+      const data = await readJson(friendsRes);
+      if (friendsRes?.ok && data?.success) {
+        applySnapshot(normalizeFriendsSnapshot(data));
       }
 
-      // Merge server + cloud friends by username, prioritizing live room status
-      const mergedFriendsMap = new Map<string, FriendProfileSummary>();
-      for (const f of [...(cloudData?.friends || []), ...serverFriends]) {
-        if (!f?.username) continue;
-        const key = f.username.toLowerCase();
-        const existing = mergedFriendsMap.get(key);
-        if (!existing) {
-          mergedFriendsMap.set(key, f);
-        } else {
-          // Prefer whichever entry has IN_ROOM / IN_GAME / ONLINE status
-          const preferNew =
-            existing.onlineStatus === 'OFFLINE' && f.onlineStatus !== 'OFFLINE';
-          mergedFriendsMap.set(key, preferNew ? f : { ...f, ...existing, activeRoomCode: existing.activeRoomCode || f.activeRoomCode });
-        }
-      }
-
-      const mergedSuggestionsMap = new Map<string, FriendProfileSummary>();
-      for (const s of [...serverSuggestions, ...(cloudData?.suggestions || [])]) {
-        if (!s?.username) continue;
-        const key = s.username.toLowerCase();
-        if (key === myUsername.toLowerCase() || mergedFriendsMap.has(key)) continue;
-        if (!mergedSuggestionsMap.has(key)) {
-          mergedSuggestionsMap.set(key, s);
-        }
-      }
-
-      const mergedInvitesMap = new Map<string, RoomInviteNotification>();
-      for (const inv of [...serverInvites, ...(cloudData?.pendingInvites || [])]) {
-        if (!inv?.roomCode) continue;
-        mergedInvitesMap.set(`${inv.fromUsername}_${inv.roomCode}`, inv);
-      }
-
-      setFriends(Array.from(mergedFriendsMap.values()));
-      setSuggestions(Array.from(mergedSuggestionsMap.values()).slice(0, 8));
-      setPendingInvites(Array.from(mergedInvitesMap.values()));
-
-      if (isJsonResponse(blockedRes)) {
-        const bData = await blockedRes.json().catch(() => null);
-        if (bData?.success && Array.isArray(bData.blockedDetails)) {
-          setBlockedUsers(bData.blockedDetails);
-        }
+      const bData = await readJson(blockedRes);
+      if (blockedRes?.ok && bData?.success && Array.isArray(bData.blockedDetails)) {
+        setBlockedUsers(bData.blockedDetails);
       }
     } catch {
-      // Ignore network error
+      // Ignore network error; next poll / live push will refresh
     } finally {
       setLoading(false);
     }
-  }, [myUsername, currentUser?.username, currentUser?.friends]);
+  }, [myUsername, applySnapshot]);
 
+  // Initial load + fallback polling while open
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !myUsername) return;
+    const cached = getLatestFriendsSnapshot(myUsername);
+    if (cached) applySnapshot(cached);
     fetchFriendsData();
-    const interval = setInterval(fetchFriendsData, 5000);
+    const interval = setInterval(fetchFriendsData, FRIENDS_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [isOpen, fetchFriendsData]);
+  }, [isOpen, myUsername, fetchFriendsData, applySnapshot]);
 
-  // Live search when typing a unique username
+  // Live server pushes (presence, requests, invites) via the global presence socket
+  useEffect(() => {
+    if (!isOpen || !myUsername) return;
+    const unsubscribe = subscribeFriendsSnapshot(myUsername, applySnapshot);
+    const onRequestEvent = (event: Event) => {
+      const detail = (event as CustomEvent).detail as FriendRequestEventDetail | undefined;
+      if (!detail) return;
+      if (detail.kind === 'RECEIVED') {
+        setStatusMsg({ text: `📨 وصلك طلب صداقة من «${detail.from.displayName}» (@${detail.from.username})`, type: 'success' });
+      } else if (detail.kind === 'ACCEPTED') {
+        setStatusMsg({ text: `🎉 «${detail.by.displayName}» قبل طلب صداقتك!`, type: 'success' });
+      }
+    };
+    window.addEventListener(FRIEND_REQUEST_EVENT, onRequestEvent);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(FRIEND_REQUEST_EVENT, onRequestEvent);
+    };
+  }, [isOpen, myUsername, applySnapshot]);
+
+  // Live search (server-side, authenticated)
   useEffect(() => {
     const q = usernameInput.trim().replace(/^@+/, '');
-    if (!q) {
+    const seq = ++searchSeqRef.current;
+    if (!q || q.length < 2 || !myUsername) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
+    setSearching(true);
     const timer = setTimeout(async () => {
       try {
-        const currentFriendUsernames = friends.map(f => f.username);
-        const [res, cloudResults] = await Promise.all([
-          fetch(
-            `/api/friends/search?q=${encodeURIComponent(q)}&username=${encodeURIComponent(myUsername)}`
-          ).catch(() => null),
-          realtimeSync.searchCloudPlayers(q, myUsername, currentFriendUsernames).catch(() => [])
-        ]);
-
-        const merged = new Map<string, FriendProfileSummary & { isFriend?: boolean }>();
-        if (isJsonResponse(res)) {
-          const data = await res.json().catch(() => null);
-          if (data?.success && Array.isArray(data.results)) {
-            for (const r of data.results) {
-              if (r?.username) merged.set(r.username.toLowerCase(), r);
-            }
-          }
-        }
-        for (const cr of cloudResults) {
-          if (cr?.username && !merged.has(cr.username.toLowerCase())) {
-            merged.set(cr.username.toLowerCase(), cr);
-          }
-        }
-        setSearchResults(Array.from(merged.values()).slice(0, 8));
+        const res = await fetch(
+          `/api/friends/search?q=${encodeURIComponent(q)}&username=${encodeURIComponent(myUsername)}`
+        ).catch(() => null);
+        const data = await readJson(res);
+        // Ignore stale responses from older keystrokes
+        if (seq !== searchSeqRef.current) return;
+        setSearchResults(res?.ok && data?.success && Array.isArray(data.results) ? data.results.slice(0, 8) : []);
       } catch {
-        // Ignore
+        if (seq === searchSeqRef.current) setSearchResults([]);
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false);
       }
-    }, 180);
+    }, 250);
 
     return () => clearTimeout(timer);
-  }, [usernameInput, myUsername, friends]);
+  }, [usernameInput, myUsername]);
+
+  // Keep search result badges in sync with the latest relationship state
+  useEffect(() => {
+    if (searchResults.length === 0) return;
+    const friendSet = new Set(friends.map(f => f.username.toLowerCase()));
+    const outSet = new Set(outgoingRequests.map(f => f.username.toLowerCase()));
+    const inSet = new Set(incomingRequests.map(f => f.username.toLowerCase()));
+    setSearchResults(prev => {
+      let changed = false;
+      const next = prev.map(r => {
+        const key = r.username.toLowerCase();
+        const status = friendSet.has(key)
+          ? 'FRIEND'
+          : outSet.has(key)
+          ? 'OUTGOING'
+          : inSet.has(key)
+          ? 'INCOMING'
+          : 'NONE';
+        if (status === r.requestStatus) return r;
+        changed = true;
+        return { ...r, requestStatus: status, isFriend: status === 'FRIEND' } as SearchResult;
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [friends, outgoingRequests, incomingRequests]);
 
   if (!isOpen) return null;
 
+  const postJson = (url: string, body: Record<string, unknown>) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).catch(() => null);
+
   const handleCopyMyUsername = () => {
+    if (!myUsername) return;
     sounds.playTap();
-    navigator.clipboard.writeText(myUsername);
+    navigator.clipboard?.writeText(myUsername).catch(() => undefined);
     setCopiedMyUsername(true);
     setTimeout(() => setCopiedMyUsername(false), 2000);
   };
@@ -212,149 +267,139 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
       setStatusMsg({ text: 'يرجى كتابة اسم المستخدم الفريد للصديق أولاً', type: 'error' });
       return;
     }
+    if (!myUsername || busyKey) return;
 
     sounds.playTap();
     setStatusMsg(null);
-
+    setBusyKey(`add:${rawTarget}`);
     try {
-      const existingFriendUsernames = Array.from(
-        new Set([...(currentUser?.friends || []), ...friends.map(f => f.username)])
-      );
-
-      let serverData: any = null;
-      const res = await fetch('/api/friends/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: myUsername,
-          friendUsername: rawTarget
-        })
-      }).catch(() => null);
-
-      if (isJsonResponse(res)) {
-        serverData = await res.json().catch(() => null);
-      }
-
-      if (serverData?.success) {
-        // Also mirror to cloud social cache in background
-        void realtimeSync.addCloudFriend(myUsername, rawTarget, existingFriendUsernames);
-        sounds.playMultiplayerWordScore(2, 0);
-        setFriends(serverData.friends || []);
-        setSuggestions(serverData.suggestions || []);
-        setUsernameInput('');
-        setSearchResults([]);
-        if (serverData.user && onUpdateUser) {
-          onUpdateUser(serverData.user);
+      let res = await postJson('/api/friends/request', { username: myUsername, friendUsername: rawTarget });
+      let data = await readJson(res);
+      // Older server (e.g. during a staged rollout) has no /api/friends/request yet:
+      // fall back to the legacy endpoint, which adds the friend immediately there.
+      // Only a genuine 404 means "endpoint missing": a 502/503 HTML page during a restart must not
+      // be mistaken for an old server.
+      if (res && res.status === 404) {
+        res = await postJson('/api/friends/add', { username: myUsername, friendUsername: rawTarget });
+        data = await readJson(res);
+        if (res?.ok && data?.success && !data.status) {
+          data = { ...data, status: 'ACCEPTED' };
         }
-        setStatusMsg({
-          text: `تمت إضافة «${serverData.addedFriend?.displayName || rawTarget}» (@${rawTarget}) إلى قائمة أصدقائك بنجاح! 🎉`,
-          type: 'success'
-        });
-        return;
       }
-
-      // Fallback to Supabase Cloud + Active Room / Guest resolution
-      const cloudRes = await realtimeSync.addCloudFriend(
-        myUsername,
-        rawTarget,
-        existingFriendUsernames
-      );
-
-      if (cloudRes.ok && cloudRes.addedFriend) {
-        sounds.playMultiplayerWordScore(2, 0);
-        if (cloudRes.friends) setFriends(cloudRes.friends);
-        if (cloudRes.suggestions) setSuggestions(cloudRes.suggestions);
+      if (res?.ok && data?.success) {
+        applyServerPayload(data);
         setUsernameInput('');
         setSearchResults([]);
-        if (currentUser && onUpdateUser && cloudRes.friendUsernames) {
-          onUpdateUser({
-            ...currentUser,
-            friends: cloudRes.friendUsernames
+        if (data.status === 'ACCEPTED') {
+          sounds.playMultiplayerWordScore(2, 0);
+          setStatusMsg({
+            text: `🎉 أصبحتما أصدقاء! تمت إضافة «${data.addedFriend?.displayName || rawTarget}» (@${rawTarget})`,
+            type: 'success'
+          });
+        } else if (data.status === 'ALREADY_REQUESTED') {
+          setStatusMsg({ text: `طلب الصداقة إلى @${rawTarget} بانتظار الموافقة بالفعل ⏳`, type: 'success' });
+        } else {
+          sounds.playMultiplayerWordScore(1, 0);
+          setStatusMsg({
+            text: `📨 تم إرسال طلب صداقة إلى «${data.requestedFriend?.displayName || rawTarget}» (@${rawTarget}). سيظهر في قائمتك فور قبوله.`,
+            type: 'success'
           });
         }
+        return;
+      }
+      sounds.playError();
+      setStatusMsg({
+        text:
+          data?.error ||
+          (res?.status === 401 ? 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' : 'تعذر إرسال طلب الصداقة حالياً، حاول مرة أخرى'),
+        type: 'error'
+      });
+    } catch {
+      sounds.playError();
+      setStatusMsg({ text: 'تعذر إرسال طلب الصداقة حالياً، يرجى المحاولة مرة أخرى', type: 'error' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRespondToRequest = async (fromUsername: string, displayName: string, accept: boolean) => {
+    if (!myUsername || busyKey) return;
+    sounds.playTap();
+    setBusyKey(`req:${fromUsername}`);
+    try {
+      const res = await postJson(accept ? '/api/friends/requests/accept' : '/api/friends/requests/decline', {
+        username: myUsername,
+        fromUsername
+      });
+      const data = await readJson(res);
+      if (res?.ok && data?.success) {
+        applyServerPayload(data);
+        if (accept) sounds.playMultiplayerWordScore(2, 0);
         setStatusMsg({
-          text: `تمت إضافة «${cloudRes.addedFriend.displayName || rawTarget}» (@${cloudRes.addedFriend.username}) إلى قائمة أصدقائك بنجاح! 🎉`,
+          text: accept ? `🎉 أصبحت أنت و«${displayName}» أصدقاء!` : `تم رفض طلب الصداقة من «${displayName}»`,
           type: 'success'
         });
       } else {
         sounds.playError();
         setStatusMsg({
-          text: serverData?.error || cloudRes.error || 'لم يتم العثور على لاعب بهذا الاسم الفريد',
+          text: data?.error || (res?.status === 404 && !data ? 'الخادم قيد التحديث حالياً، حاول مرة أخرى بعد قليل' : 'تعذر تنفيذ العملية حالياً'),
+          type: 'error'
+        });
+        fetchFriendsData();
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCancelRequest = async (toUsername: string, displayName: string) => {
+    if (!myUsername || busyKey) return;
+    sounds.playTap();
+    setBusyKey(`cancel:${toUsername}`);
+    try {
+      const res = await postJson('/api/friends/requests/cancel', { username: myUsername, toUsername });
+      const data = await readJson(res);
+      if (res?.ok && data?.success) {
+        applyServerPayload(data);
+        setStatusMsg({ text: `تم إلغاء طلب الصداقة المرسل إلى «${displayName}»`, type: 'success' });
+      } else {
+        sounds.playError();
+        setStatusMsg({
+          text: data?.error || (res?.status === 404 && !data ? 'الخادم قيد التحديث حالياً، حاول مرة أخرى بعد قليل' : 'تعذر إلغاء الطلب حالياً'),
           type: 'error'
         });
       }
-    } catch {
-      sounds.playError();
-      setStatusMsg({ text: 'تعذر إضافة الصديق حالياً، يرجى المحاولة مرة أخرى', type: 'error' });
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleRemoveFriend = async (friendUsername: string, friendDisplayName: string) => {
+    if (!myUsername || busyKey) return;
     sounds.playTap();
+    setBusyKey(`remove:${friendUsername}`);
     try {
-      const existingFriendUsernames = Array.from(
-        new Set([...(currentUser?.friends || []), ...friends.map(f => f.username)])
-      );
-
-      const [res, cloudRemoved] = await Promise.all([
-        fetch('/api/friends/remove', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: myUsername,
-            friendUsername
-          })
-        }).catch(() => null),
-        realtimeSync.removeCloudFriend(myUsername, friendUsername, existingFriendUsernames).catch(() => null)
-      ]);
-
-      let handled = false;
-      if (isJsonResponse(res)) {
-        const data = await res.json().catch(() => null);
-        if (data?.success) {
-          handled = true;
-          setFriends(data.friends || []);
-          setSuggestions(data.suggestions || []);
-          if (data.user && onUpdateUser) {
-            onUpdateUser(data.user);
-          }
-        }
+      const res = await postJson('/api/friends/remove', { username: myUsername, friendUsername });
+      const data = await readJson(res);
+      if (res?.ok && data?.success) {
+        applyServerPayload(data);
+        setStatusMsg({ text: `تمت إزالة «${friendDisplayName}» من قائمة الأصدقاء`, type: 'success' });
+      } else {
+        sounds.playError();
+        setStatusMsg({ text: data?.error || 'تعذر إزالة الصديق حالياً', type: 'error' });
       }
-
-      if (!handled && cloudRemoved) {
-        setFriends(cloudRemoved.friends);
-        setSuggestions(cloudRemoved.suggestions);
-        if (currentUser && onUpdateUser) {
-          onUpdateUser({
-            ...currentUser,
-            friends: cloudRemoved.friendUsernames
-          });
-        }
-      }
-
-      setStatusMsg({
-        text: `تمت إزالة «${friendDisplayName}» من قائمة الأصدقاء`,
-        type: 'success'
-      });
-    } catch {
-      // Ignore
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleBlockPlayer = async (targetUsername: string, targetDisplayName: string) => {
-    if (!currentUser?.username) return;
+    if (!myUsername) return;
     sounds.playTap();
     try {
-      const res = await fetch('/api/moderation/block', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: currentUser.username,
-          targetUsername
-        })
-      }).catch(() => null);
-      const data = isJsonResponse(res) ? await res.json().catch(() => null) : null;
-      if (data?.success) {
+      const res = await postJson('/api/moderation/block', { username: myUsername, targetUsername });
+      const data = await readJson(res);
+      if (res?.ok && data?.success) {
         sounds.playVictory();
         if (data.user && onUpdateUser) onUpdateUser(data.user);
         setStatusMsg({
@@ -362,14 +407,9 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
           type: 'success'
         });
         await fetchFriendsData();
-      } else if (currentUser && onUpdateUser) {
-        const nextBlocked = Array.from(new Set([...(currentUser.blockedUsers || []), targetUsername.toLowerCase()]));
-        onUpdateUser({ ...currentUser, blockedUsers: nextBlocked });
-        sounds.playVictory();
-        setStatusMsg({
-          text: `🚫 تم حظر «${targetDisplayName}» ولن يظهر لك في الغرف أو قائمة الأصدقاء`,
-          type: 'success'
-        });
+      } else {
+        sounds.playError();
+        setStatusMsg({ text: data?.error || 'تعذر حظر اللاعب حالياً', type: 'error' });
       }
     } catch {
       sounds.playError();
@@ -377,19 +417,12 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   };
 
   const handleUnblockPlayer = async (targetUsername: string, targetDisplayName: string) => {
-    if (!currentUser?.username) return;
+    if (!myUsername) return;
     sounds.playTap();
     try {
-      const res = await fetch('/api/moderation/unblock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: currentUser.username,
-          targetUsername
-        })
-      }).catch(() => null);
-      const data = isJsonResponse(res) ? await res.json().catch(() => null) : null;
-      if (data?.success) {
+      const res = await postJson('/api/moderation/unblock', { username: myUsername, targetUsername });
+      const data = await readJson(res);
+      if (res?.ok && data?.success) {
         sounds.playVictory();
         if (data.user && onUpdateUser) onUpdateUser(data.user);
         setStatusMsg({
@@ -404,62 +437,39 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   };
 
   const handleSendDirectInvite = async (friend: FriendProfileSummary) => {
+    if (!myUsername) return;
     sounds.playTap();
 
-    // If user is not currently inside a waiting room, offer one-click private room creation + invite
-    if (!activeRoomCode && onCreatePrivateRoomAndInvite) {
-      onCreatePrivateRoomAndInvite(friend);
-      onClose();
+    // Not inside a waiting room: create a private room first, then invite automatically
+    if (!activeRoomCode) {
+      if (onCreatePrivateRoomAndInvite) {
+        onCreatePrivateRoomAndInvite(friend);
+        onClose();
+      } else {
+        setStatusMsg({ text: 'أنشئ غرفة أولاً ثم ادعُ صديقك إليها', type: 'error' });
+      }
       return;
     }
 
-    const codeToInvite = activeRoomCode || 'KWT55';
-    const inviteObj: RoomInviteNotification = {
-      id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      fromUsername: myUsername,
-      fromDisplayName: myDisplayName,
-      fromAvatar: currentUser?.avatar || 'https://api.dicebear.com/7.x/bottts/svg?seed=host',
-      toUsername: friend.username,
-      roomCode: codeToInvite,
-      roomName: activeRoomName || `غرفة ${myDisplayName}`,
-      categoryId: activeCategoryId,
-      stagesCount: activeStagesCount,
-      createdAt: Date.now()
-    };
-
     try {
-      const [res, cloudSent] = await Promise.all([
-        fetch('/api/friends/invite', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fromUsername: myUsername,
-            toUsername: friend.username,
-            roomCode: codeToInvite,
-            roomName: activeRoomName || `غرفة ${myDisplayName}`,
-            categoryId: activeCategoryId,
-            stagesCount: activeStagesCount
-          })
-        }).catch(() => null),
-        realtimeSync.sendCloudRoomInvite(inviteObj).catch(() => false)
-      ]);
-
-      let serverOk = false;
-      if (isJsonResponse(res)) {
-        const data = await res.json().catch(() => null);
-        serverOk = Boolean(data?.success);
-      }
-
-      if (serverOk || cloudSent) {
+      const res = await postJson('/api/friends/invite', {
+        fromUsername: myUsername,
+        toUsername: friend.username,
+        roomCode: activeRoomCode
+      });
+      const data = await readJson(res);
+      if (res?.ok && data?.success) {
         sounds.playMultiplayerWordScore(2, 0);
         setInvitedUsernames(prev => ({ ...prev, [friend.username]: true }));
         setStatusMsg({
-          text: `📩 تم إرسال دعوة مباشرة إلى «${friend.displayName}» (@${friend.username}) للانضمام إلى الغرفة #${codeToInvite}!`,
+          text: data.deliveredLive
+            ? `📩 وصلت الدعوة فوراً إلى «${friend.displayName}» للانضمام إلى الغرفة #${activeRoomCode}!`
+            : `📩 تم إرسال الدعوة إلى «${friend.displayName}» وستظهر له عند فتح اللعبة`,
           type: 'success'
         });
       } else {
         sounds.playError();
-        setStatusMsg({ text: 'تعذر إرسال الدعوة حالياً', type: 'error' });
+        setStatusMsg({ text: data?.error || 'تعذر إرسال الدعوة حالياً', type: 'error' });
       }
     } catch {
       sounds.playError();
@@ -467,28 +477,72 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
     }
   };
 
+  const handleDismissInvite = async (invite: RoomInviteNotification) => {
+    setPendingInvites(prev => prev.filter(i => i.id !== invite.id));
+    if (!myUsername) return;
+    await postJson('/api/friends/invites/dismiss', {
+      username: myUsername,
+      inviteId: invite.id,
+      roomCode: invite.roomCode
+    });
+  };
+
   const handleAcceptInvite = async (invite: RoomInviteNotification) => {
     sounds.playVictory();
-    try {
-      await Promise.all([
-        fetch('/api/friends/invites/dismiss', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: myUsername,
-            inviteId: invite.id,
-            roomCode: invite.roomCode
-          })
-        }).catch(() => null),
-        realtimeSync.dismissCloudRoomInvite(myUsername, invite.id, invite.roomCode).catch(() => null)
-      ]);
-    } catch {
-      // Ignore
-    }
+    await handleDismissInvite(invite);
     if (onJoinRoomCode) {
       onJoinRoomCode(invite.roomCode);
       onClose();
     }
+  };
+
+  const renderAddButtonForStatus = (
+    target: FriendProfileSummary,
+    status: FriendProfileSummary['requestStatus'],
+    compact = false
+  ) => {
+    const busy = busyKey === `add:${target.username.toLowerCase()}`;
+    if (status === 'FRIEND') {
+      return (
+        <span className="text-[11px] font-bold text-lime-400 px-2.5 py-1 rounded-lg bg-lime-400/10">✓ صديق بالفعل</span>
+      );
+    }
+    if (status === 'OUTGOING') {
+      return (
+        <span className="text-[11px] font-bold text-amber-300 px-2.5 py-1 rounded-lg bg-amber-400/10 flex items-center gap-1">
+          <Clock className="w-3.5 h-3.5" />
+          <span>بانتظار الموافقة</span>
+        </span>
+      );
+    }
+    if (status === 'INCOMING') {
+      return (
+        <button
+          type="button"
+          disabled={Boolean(busyKey)}
+          onClick={() => handleRespondToRequest(target.username, target.displayName, true)}
+          className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-300 text-slate-950 font-black text-xs flex items-center gap-1 cursor-pointer disabled:opacity-60"
+        >
+          <UserCheck className="w-3.5 h-3.5" />
+          <span>قبول طلبه</span>
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        disabled={Boolean(busyKey)}
+        onClick={() => handleAddFriend(target.username)}
+        className={
+          compact
+            ? 'px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-black text-xs flex items-center gap-1 transition-all cursor-pointer disabled:opacity-60'
+            : 'px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60'
+        }
+      >
+        {busy ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
+        <span className="whitespace-nowrap">طلب صداقة</span>
+      </button>
+    );
   };
 
   const renderStatusBadge = (friend: FriendProfileSummary) => {
@@ -599,7 +653,14 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
 
         {/* ==================== SCROLLABLE BODY ==================== */}
         <div className="p-4 sm:p-6 ios-modal-scroll space-y-4 flex-1">
+          {!myUsername && (
+            <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-400/50 text-rose-100 text-xs font-bold text-center">
+              سجّل الدخول بحسابك أولاً لتتمكن من إضافة الأصدقاء ودعوتهم إلى غرفك.
+            </div>
+          )}
+
           {/* My Unique Username Banner */}
+          {myUsername && (
           <div className="p-3.5 rounded-2xl bg-[#041421]/90 border border-sky-400/35 flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-bold text-slate-300">اسم المستخدم الفريد الخاص بك:</span>
@@ -628,6 +689,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
               )}
             </button>
           </div>
+          )}
 
           {/* Active Private Room Notice if user is currently hosting/waiting */}
           {activeRoomCode && (
@@ -672,20 +734,123 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAcceptInvite(inv)}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-b from-[#d9ff43] to-[#65a30d] text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md hover:brightness-105 active:scale-95 transition-all cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    <span>قبول والانضمام فوراً</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptInvite(inv)}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-b from-[#d9ff43] to-[#65a30d] text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md hover:brightness-105 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>قبول والانضمام فوراً</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissInvite(inv)}
+                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                    >
+                      تجاهل
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
 
+          {/* Incoming Friend Requests */}
+          {incomingRequests.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-black text-lime-300 flex items-center gap-1.5">
+                <UserPlus className="w-4 h-4 text-lime-400" />
+                <span>طلبات صداقة واردة ({incomingRequests.length}):</span>
+              </div>
+              {incomingRequests.map(reqUser => {
+                const busy = busyKey === `req:${reqUser.username}`;
+                return (
+                  <div
+                    key={`in_${reqUser.username}`}
+                    className="p-3 rounded-2xl bg-lime-500/10 border border-lime-400/45 flex items-center justify-between gap-3 flex-wrap"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={reqUser.avatar}
+                        alt={reqUser.displayName}
+                        className="w-10 h-10 rounded-full object-cover border-2 border-lime-400 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white truncate">{reqUser.displayName}</div>
+                        <div dir="ltr" className="text-[11px] font-mono text-lime-300 truncate">
+                          @{reqUser.username}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 mr-auto">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyKey)}
+                        onClick={() => handleRespondToRequest(reqUser.username, reqUser.displayName, true)}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-b from-[#a3e635] to-[#4d7c0f] text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                      >
+                        {busy ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
+                        <span>قبول</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyKey)}
+                        onClick={() => handleRespondToRequest(reqUser.username, reqUser.displayName, false)}
+                        className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>رفض</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Outgoing (pending) Friend Requests */}
+          {outgoingRequests.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-amber-300" />
+                <span>طلبات مرسلة بانتظار الموافقة ({outgoingRequests.length}):</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {outgoingRequests.map(reqUser => (
+                  <div
+                    key={`out_${reqUser.username}`}
+                    className="p-2.5 rounded-2xl bg-[#04131f] border border-amber-400/30 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img
+                        src={reqUser.avatar}
+                        alt={reqUser.displayName}
+                        className="w-8 h-8 rounded-full object-cover border border-amber-300/60 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-white truncate">{reqUser.displayName}</div>
+                        <div dir="ltr" className="text-[11px] font-mono text-amber-200/80 truncate">
+                          @{reqUser.username}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => handleCancelRequest(reqUser.username, reqUser.displayName)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-slate-700 text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      إلغاء الطلب
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Add Friend by Unique Username Input */}
+          {myUsername && (
           <div className="p-4 rounded-2xl bg-[#051a2b] border border-sky-400/40 space-y-3">
             <label className="block text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
               <UserPlus className="w-4 h-4 text-sky-400" />
@@ -705,17 +870,22 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                       handleAddFriend();
                     }
                   }}
-                  placeholder="dana_q8, fahad_q8, sara_kwt..."
+                  placeholder="ابحث بالمعرف أو الاسم (حرفان على الأقل)"
+                  maxLength={40}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   className="w-full h-11 pr-10 pl-3 rounded-xl bg-[#03111c] border border-sky-500/45 focus:border-sky-300 text-white font-mono text-sm focus:outline-none"
                 />
               </div>
               <button
                 type="button"
+                disabled={Boolean(busyKey)}
                 onClick={() => handleAddFriend()}
-                className="h-11 px-4 sm:px-5 rounded-xl bg-gradient-to-b from-[#a3e635] to-[#4d7c0f] hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-all cursor-pointer shrink-0"
+                className="h-11 px-4 sm:px-5 rounded-xl bg-gradient-to-b from-[#a3e635] to-[#4d7c0f] hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-all cursor-pointer shrink-0 disabled:opacity-60"
               >
                 <UserPlus className="w-4 h-4" />
-                <span>إضافة صديق</span>
+                <span>إرسال طلب صداقة</span>
               </button>
             </div>
 
@@ -740,22 +910,14 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         </div>
                       </div>
                     </div>
-                    {sr.isFriend ? (
-                      <span className="text-[11px] font-bold text-lime-400 px-2.5 py-1 rounded-lg bg-lime-400/10">
-                        ✓ صديق بالفعل
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleAddFriend(sr.username)}
-                        className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs flex items-center gap-1 cursor-pointer"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>إضافة @{sr.username}</span>
-                      </button>
-                    )}
+                    {renderAddButtonForStatus(sr, sr.requestStatus || (sr.isFriend ? 'FRIEND' : 'NONE'))}
                   </div>
                 ))}
+              </div>
+            )}
+            {searchResults.length === 0 && usernameInput.trim().replace(/^@+/, '').length >= 2 && !searching && (
+              <div className="text-[11px] text-slate-400 font-bold px-1">
+                لا توجد نتائج مطابقة. تأكد من المعرف أو اضغط «إرسال طلب صداقة» إذا كنت تعرف المعرف بالضبط.
               </div>
             )}
 
@@ -772,6 +934,12 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
               </div>
             )}
           </div>
+          )}
+          {!myUsername && statusMsg && (
+            <div className="p-2.5 rounded-xl text-xs font-bold border bg-rose-500/15 border-rose-400/50 text-rose-200">
+              {statusMsg.text}
+            </div>
+          )}
 
           {/* ==================== MY FRIENDS LIST ==================== */}
           <div className="space-y-2.5">
@@ -787,7 +955,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
 
             {friends.length === 0 ? (
               <div className="p-6 rounded-2xl bg-[#041421]/60 border border-dashed border-slate-700 text-center text-xs text-slate-400">
-                لا يوجد أصدقاء مضافون بعد. أضف أصدقاءك عبر اسم المستخدم الفريد في الأعلى أو من المقترحات بالأسفل!
+                لا يوجد أصدقاء بعد. ابحث عن صديقك بمعرفه الفريد وأرسل له طلب صداقة، وسيظهر هنا فور قبوله!
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -952,14 +1120,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleAddFriend(sug.username)}
-                        className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-black text-xs flex items-center gap-1 transition-all cursor-pointer"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>إضافة</span>
-                      </button>
+                      {renderAddButtonForStatus(sug, 'NONE', true)}
                       {currentUser?.username && (
                         <>
                           <button

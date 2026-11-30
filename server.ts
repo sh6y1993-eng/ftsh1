@@ -4,6 +4,7 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import {
   CATEGORIES,
@@ -183,11 +184,18 @@ interface UserRecord {
   dailyChallenges?: ServerDailyChallengesState;
   dailyStreak?: ServerDailyStreakState;
   friends?: string[];
+  incomingFriendRequests?: FriendRequestEntry[];
+  outgoingFriendRequests?: FriendRequestEntry[];
   blockedUsers?: string[];
   multiplayerWins: number;
   multiplayerLosses: number;
   achievements: string[];
   createdAt: string;
+}
+
+interface FriendRequestEntry {
+  username: string;
+  createdAt: number;
 }
 
 interface ServerRoomInvite {
@@ -498,6 +506,8 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (!Array.isArray(user.processedRequestIds)) user.processedRequestIds = [];
   if (!Array.isArray(user.usedRecoveryNonces)) user.usedRecoveryNonces = [];
   if (!Array.isArray(user.friends)) user.friends = [];
+  if (!Array.isArray(user.incomingFriendRequests)) user.incomingFriendRequests = [];
+  if (!Array.isArray(user.outgoingFriendRequests)) user.outgoingFriendRequests = [];
   if (!Array.isArray(user.blockedUsers)) user.blockedUsers = [];
   if (!Array.isArray(user.achievements)) user.achievements = [];
   ensureUserDailyChallenges(user);
@@ -1368,7 +1378,7 @@ function getUserOnlineStatusInfo(username: string): {
           onlineStatus: 'IN_GAME',
           activeRoomCode: room.code,
           activeRoomName: room.roomName,
-          lastSeenAt: Date.now()
+          lastSeenAt: userLastSeen.get(clean)
         };
       }
       if (room.state === 'WAITING') {
@@ -1376,7 +1386,7 @@ function getUserOnlineStatusInfo(username: string): {
           onlineStatus: 'IN_ROOM',
           activeRoomCode: room.code,
           activeRoomName: room.roomName,
-          lastSeenAt: Date.now()
+          lastSeenAt: userLastSeen.get(clean)
         };
       }
     }
@@ -1389,7 +1399,7 @@ function getUserOnlineStatusInfo(username: string): {
       if (s.readyState === WebSocket.OPEN) {
         return {
           onlineStatus: 'ONLINE',
-          lastSeenAt: Date.now()
+          lastSeenAt: userLastSeen.get(clean)
         };
       }
     }
@@ -1401,8 +1411,14 @@ function getUserOnlineStatusInfo(username: string): {
   };
 }
 
-function buildFriendSummary(u: UserRecord) {
+/**
+ * Public summary of a player as seen by `viewerClean`.
+ * The live room code/name is shown only to mutual friends: private rooms are joined by code,
+ * so revealing it to strangers (search, suggestions, requests) would let them walk in uninvited.
+ */
+function buildFriendSummary(u: UserRecord, viewerClean?: string) {
   const statusInfo = getUserOnlineStatusInfo(u.username);
+  const canSeeRoom = Boolean(viewerClean) && isMutualFriend(viewerClean, u.username);
   return {
     id: u.id,
     username: u.username,
@@ -1412,10 +1428,141 @@ function buildFriendSummary(u: UserRecord) {
     xp: u.xp || 0,
     multiplayerWins: u.multiplayerWins || 0,
     onlineStatus: statusInfo.onlineStatus,
-    activeRoomCode: statusInfo.activeRoomCode,
-    activeRoomName: statusInfo.activeRoomName,
+    activeRoomCode: canSeeRoom ? statusInfo.activeRoomCode : undefined,
+    activeRoomName: canSeeRoom ? statusInfo.activeRoomName : undefined,
     lastSeenAt: statusInfo.lastSeenAt
   };
+}
+
+// ---------------------------------------------------------------------------
+// Friend relationship helpers (server is the single source of truth)
+// ---------------------------------------------------------------------------
+const FRIEND_REQUEST_MAX_OUTGOING = 50;
+const FRIEND_REQUEST_MAX_INCOMING = 100;
+const FRIEND_REQUEST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const FRIENDS_MAX_COUNT = 300;
+const ROOM_INVITE_TTL_MS = 15 * 60 * 1000;
+const ROOM_INVITE_RATE_MAX = 20;
+const ROOM_INVITE_RATE_WINDOW_MS = 60 * 1000;
+const FRIEND_ACTION_RATE_MAX = 30;
+const FRIEND_ACTION_RATE_WINDOW_MS = 60 * 1000;
+const INTERNAL_ACCOUNT_PREFIXES = ['room_cache_', 'social_cache_', 'sec_user_'];
+
+function isInternalAccountUsername(raw?: string): boolean {
+  const clean = normalizeUsername(raw);
+  return !clean || INTERNAL_ACCOUNT_PREFIXES.some(prefix => clean.startsWith(prefix));
+}
+
+function listHasUsername(list: string[] | undefined, target: string): boolean {
+  const clean = normalizeUsername(target);
+  return Array.isArray(list) && list.some(entry => normalizeUsername(entry) === clean);
+}
+
+function isMutualFriend(userA?: string | null, userB?: string | null): boolean {
+  const a = db.users[normalizeUsername(userA || '')];
+  const b = db.users[normalizeUsername(userB || '')];
+  if (!a || !b || a === b) return false;
+  return listHasUsername(a.friends, b.username) && listHasUsername(b.friends, a.username);
+}
+
+function pruneFriendRequestList(list?: FriendRequestEntry[]): FriendRequestEntry[] {
+  const now = Date.now();
+  const seen = new Set<string>();
+  return (Array.isArray(list) ? list : []).filter(entry => {
+    const clean = normalizeUsername(entry?.username);
+    if (!clean || seen.has(clean) || !db.users[clean]) return false;
+    if (now - (Number(entry.createdAt) || 0) > FRIEND_REQUEST_TTL_MS) return false;
+    seen.add(clean);
+    return true;
+  });
+}
+
+function hasFriendRequest(list: FriendRequestEntry[] | undefined, target: string): boolean {
+  const clean = normalizeUsername(target);
+  return Array.isArray(list) && list.some(entry => normalizeUsername(entry?.username) === clean);
+}
+
+/** Removes every pending friend request (both directions) between two accounts. */
+function clearFriendRequestsBetween(userA?: UserRecord | null, userB?: UserRecord | null) {
+  if (!userA || !userB) return;
+  const aClean = normalizeUsername(userA.username);
+  const bClean = normalizeUsername(userB.username);
+  userA.incomingFriendRequests = (userA.incomingFriendRequests || []).filter(r => normalizeUsername(r.username) !== bClean);
+  userA.outgoingFriendRequests = (userA.outgoingFriendRequests || []).filter(r => normalizeUsername(r.username) !== bClean);
+  userB.incomingFriendRequests = (userB.incomingFriendRequests || []).filter(r => normalizeUsername(r.username) !== aClean);
+  userB.outgoingFriendRequests = (userB.outgoingFriendRequests || []).filter(r => normalizeUsername(r.username) !== aClean);
+}
+
+/** Creates a mutual friendship and clears any pending requests between the two accounts. */
+function makeMutualFriends(userA: UserRecord, userB: UserRecord) {
+  ensureUserFields(userA);
+  ensureUserFields(userB);
+  if (!listHasUsername(userA.friends, userB.username)) userA.friends!.push(normalizeUsername(userB.username));
+  if (!listHasUsername(userB.friends, userA.username)) userB.friends!.push(normalizeUsername(userA.username));
+  clearFriendRequestsBetween(userA, userB);
+}
+
+function removeMutualFriendship(userA?: UserRecord | null, userB?: UserRecord | null, rawTarget?: string) {
+  const targetClean = normalizeUsername(userB?.username || rawTarget);
+  if (userA) {
+    userA.friends = (userA.friends || []).filter(f => normalizeUsername(f) !== targetClean);
+  }
+  if (userA && userB) {
+    const aClean = normalizeUsername(userA.username);
+    userB.friends = (userB.friends || []).filter(f => normalizeUsername(f) !== aClean);
+    clearFriendRequestsBetween(userA, userB);
+  }
+}
+
+/** Removes pending room invites exchanged between two accounts (both directions). */
+function removeRoomInvitesBetween(userA: string, userB: string) {
+  const a = normalizeUsername(userA);
+  const b = normalizeUsername(userB);
+  if (pendingRoomInvites[a]) {
+    pendingRoomInvites[a] = pendingRoomInvites[a].filter(inv => normalizeUsername(inv.fromUsername) !== b);
+  }
+  if (pendingRoomInvites[b]) {
+    pendingRoomInvites[b] = pendingRoomInvites[b].filter(inv => normalizeUsername(inv.fromUsername) !== a);
+  }
+}
+
+const friendActionRateMap = new Map<string, number[]>();
+const roomInviteRateMap = new Map<string, number[]>();
+
+function consumeRateLimit(map: Map<string, number[]>, key: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const recent = (map.get(key) || []).filter(ts => now - ts < windowMs);
+  if (recent.length >= max) {
+    map.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  map.set(key, recent);
+  return true;
+}
+
+function getFriendRelationStatus(meClean: string, other: UserRecord): 'FRIEND' | 'OUTGOING' | 'INCOMING' | 'NONE' {
+  const me = db.users[meClean];
+  if (!me) return 'NONE';
+  if (listHasUsername(me.friends, other.username)) return 'FRIEND';
+  if (hasFriendRequest(me.outgoingFriendRequests, other.username)) return 'OUTGOING';
+  if (hasFriendRequest(me.incomingFriendRequests, other.username)) return 'INCOMING';
+  return 'NONE';
+}
+
+/** A pending room invite is valid only while the room is open and the sender still belongs to it. */
+function isRoomInviteStillValid(inv: ServerRoomInvite, recipientClean: string, blockedSet: Set<string>): boolean {
+  if (!inv || !inv.roomCode) return false;
+  const senderClean = normalizeUsername(inv.fromUsername);
+  if (blockedSet.has(senderClean)) return false;
+  if (Date.now() - (Number(inv.createdAt) || 0) >= ROOM_INVITE_TTL_MS) return false;
+  if (!isMutualFriend(senderClean, recipientClean)) return false;
+  const room = activeRooms[inv.roomCode];
+  if (!room || room.state !== 'WAITING') return false;
+  const players = Object.values(room.players || {});
+  if (!players.some(p => normalizeUsername(p.username) === senderClean)) return false;
+  if (players.some(p => normalizeUsername(p.username) === recipientClean)) return false;
+  return true;
 }
 
 function getBlockedSetForUser(username: string): Set<string> {
@@ -1450,68 +1597,113 @@ const REPORT_RATE_LIMIT_MAX = 5;
 const REPORT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 
 function getFriendsPayloadForUser(username: string) {
-  const clean = normalizeUsername(username) || 'ahmad_kwt';
-  const user = db.users[clean] || db.users['ahmad_kwt'];
+  const clean = normalizeUsername(username);
+  const user = clean ? db.users[clean] : undefined;
   if (!user) {
-    return { friends: [], suggestions: [], pendingInvites: [] };
+    return { friends: [], suggestions: [], pendingInvites: [], incomingRequests: [], outgoingRequests: [] };
   }
-  if (!Array.isArray(user.friends)) {
-    user.friends = [];
-  }
+  ensureUserFields(user);
   const blockedSet = getBlockedSetForUser(clean);
+  const statusRank = { IN_ROOM: 0, ONLINE: 1, IN_GAME: 2, OFFLINE: 3 } as const;
 
-  const friendSummaries = user.friends
-    .filter(fName => !blockedSet.has(normalizeUsername(fName)))
-    .map(fName => db.users[normalizeUsername(fName)])
+  const friendSummaries = Array.from(new Set(user.friends!.map(f => normalizeUsername(f))))
+    .filter(fName => fName && fName !== clean && !blockedSet.has(fName))
+    .map(fName => db.users[fName])
     .filter((f): f is UserRecord => Boolean(f))
-    .map(f => buildFriendSummary(f))
-    .sort((a, b) => {
-      const rank = { IN_ROOM: 0, ONLINE: 1, IN_GAME: 2, OFFLINE: 3 };
-      return rank[a.onlineStatus] - rank[b.onlineStatus] || b.xp - a.xp;
-    });
+    .map(f => buildFriendSummary(f, clean))
+    .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp);
 
-  const friendSet = new Set(user.friends.map(f => normalizeUsername(f)));
-  const suggestions = Object.values(db.users)
+  // Drop expired / orphaned / blocked friend requests
+  user.incomingFriendRequests = pruneFriendRequestList(user.incomingFriendRequests).filter(
+    r => !blockedSet.has(normalizeUsername(r.username)) && !listHasUsername(user.friends, r.username)
+  );
+  user.outgoingFriendRequests = pruneFriendRequestList(user.outgoingFriendRequests).filter(
+    r => !blockedSet.has(normalizeUsername(r.username)) && !listHasUsername(user.friends, r.username)
+  );
+  const toRequestSummary = (entry: FriendRequestEntry) => {
+    const other = db.users[normalizeUsername(entry.username)];
+    return other ? { ...buildFriendSummary(other, clean), requestedAt: entry.createdAt } : null;
+  };
+  const incomingRequests = user.incomingFriendRequests
+    .map(toRequestSummary)
+    .filter(Boolean)
+    .sort((a, b) => (b!.requestedAt || 0) - (a!.requestedAt || 0));
+  const outgoingRequests = user.outgoingFriendRequests
+    .map(toRequestSummary)
+    .filter(Boolean)
+    .sort((a, b) => (b!.requestedAt || 0) - (a!.requestedAt || 0));
+
+  const excluded = new Set<string>([
+    clean,
+    ...user.friends!.map(f => normalizeUsername(f)),
+    ...user.incomingFriendRequests.map(r => normalizeUsername(r.username)),
+    ...user.outgoingFriendRequests.map(r => normalizeUsername(r.username))
+  ]);
+  // Legacy app builds have no "incoming requests" section: listing requesters first in
+  // suggestions lets those users accept by tapping «إضافة» (crossing requests auto-accept).
+  // New builds hide suggestions flagged INCOMING because they render a dedicated section.
+  const incomingAsSuggestions = incomingRequests.map(r => ({ ...r!, requestStatus: 'INCOMING' as const }));
+  const otherSuggestions = Object.values(db.users)
     .filter(u => {
       const uClean = normalizeUsername(u.username);
-      return uClean !== clean && !friendSet.has(uClean) && !blockedSet.has(uClean);
+      return !excluded.has(uClean) && !blockedSet.has(uClean) && !isInternalAccountUsername(uClean);
     })
-    .map(u => buildFriendSummary(u))
-    .sort((a, b) => {
-      const rank = { IN_ROOM: 0, ONLINE: 1, IN_GAME: 2, OFFLINE: 3 };
-      return rank[a.onlineStatus] - rank[b.onlineStatus] || b.xp - a.xp;
-    })
-    .slice(0, 12);
+    .map(u => ({ ...buildFriendSummary(u, clean), requestStatus: 'NONE' as const }))
+    .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp);
+  const suggestions = [...incomingAsSuggestions, ...otherSuggestions].slice(0, 12);
 
-  // Filter out expired room invites (older than 15 mins or rooms that no longer exist) & blocked senders
-  const rawInvites = pendingRoomInvites[clean] || [];
-  const validInvites = rawInvites.filter(inv => {
-    const room = activeRooms[inv.roomCode];
-    const ageMs = Date.now() - inv.createdAt;
-    if (blockedSet.has(normalizeUsername(inv.fromUsername))) return false;
-    return ageMs < 15 * 60 * 1000 && (!room || room.state === 'WAITING');
-  });
-  pendingRoomInvites[clean] = validInvites;
+  // Keep only invites whose room is still open, whose sender is still a member & a friend, and not blocked
+  const validInvites = (pendingRoomInvites[clean] || []).filter(inv => isRoomInviteStillValid(inv, clean, blockedSet));
+  if (validInvites.length > 0) {
+    pendingRoomInvites[clean] = validInvites;
+  } else {
+    delete pendingRoomInvites[clean];
+  }
 
   return {
     friends: friendSummaries,
     suggestions,
-    pendingInvites: validInvites
+    pendingInvites: validInvites,
+    incomingRequests,
+    outgoingRequests
   };
 }
 
+// Last FRIENDS_PRESENCE_UPDATED payload sent on each socket (skip identical re-sends)
+const lastPresencePayloadBySocket = new WeakMap<WebSocket, string>();
+
+function sendPresencePayloadToSocket(ws: WebSocket, msg: string, force = false) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (!force && lastPresencePayloadBySocket.get(ws) === msg) return;
+  lastPresencePayloadBySocket.set(ws, msg);
+  ws.send(msg);
+}
+
+function pushPresenceToUser(username: string, force = false) {
+  const clean = normalizeUsername(username);
+  const sockets = userPresenceSockets.get(clean);
+  if (!sockets || sockets.size === 0) return;
+  const msg = JSON.stringify({ type: 'FRIENDS_PRESENCE_UPDATED', payload: getFriendsPayloadForUser(clean) });
+  sockets.forEach(s => sendPresencePayloadToSocket(s, msg, force));
+}
+
+function sendToUserSockets(username: string, message: Record<string, unknown>): boolean {
+  const sockets = userPresenceSockets.get(normalizeUsername(username));
+  if (!sockets) return false;
+  const msg = JSON.stringify(message);
+  let delivered = false;
+  sockets.forEach(s => {
+    if (s.readyState === WebSocket.OPEN) {
+      s.send(msg);
+      delivered = true;
+    }
+  });
+  return delivered;
+}
+
 function broadcastPresenceUpdate() {
-  userPresenceSockets.forEach((sockets, uname) => {
-    const payload = getFriendsPayloadForUser(uname);
-    const msg = JSON.stringify({
-      type: 'FRIENDS_PRESENCE_UPDATED',
-      payload
-    });
-    sockets.forEach(s => {
-      if (s.readyState === WebSocket.OPEN) {
-        s.send(msg);
-      }
-    });
+  userPresenceSockets.forEach((_sockets, uname) => {
+    pushPresenceToUser(uname);
   });
 }
 
@@ -2321,6 +2513,16 @@ app.post('/api/auth/delete-account', async (req, res) => {
     if (Array.isArray(otherUser.blockedUsers) && otherUser.blockedUsers.length > 0) {
       otherUser.blockedUsers = otherUser.blockedUsers.filter(b => normalizeUsername(b) !== targetKey);
     }
+    if (Array.isArray(otherUser.incomingFriendRequests)) {
+      otherUser.incomingFriendRequests = otherUser.incomingFriendRequests.filter(
+        r => normalizeUsername(r?.username) !== targetKey
+      );
+    }
+    if (Array.isArray(otherUser.outgoingFriendRequests)) {
+      otherUser.outgoingFriendRequests = otherUser.outgoingFriendRequests.filter(
+        r => normalizeUsername(r?.username) !== targetKey
+      );
+    }
   });
 
   // 2b. Anonymize PII in stored moderation reports referencing the deleted account
@@ -2608,17 +2810,9 @@ app.post('/api/moderation/block', (req, res) => {
     user.blockedUsers!.push(targetClean);
   }
 
-  // Remove any pending room invites between blocked users immediately
-  if (pendingRoomInvites[verified.username]) {
-    pendingRoomInvites[verified.username] = pendingRoomInvites[verified.username].filter(
-      inv => normalizeUsername(inv.fromUsername) !== targetClean
-    );
-  }
-  if (pendingRoomInvites[targetClean]) {
-    pendingRoomInvites[targetClean] = pendingRoomInvites[targetClean].filter(
-      inv => normalizeUsername(inv.fromUsername) !== verified.username
-    );
-  }
+  // Remove any pending room invites, friend requests and the friendship itself between blocked users
+  removeRoomInvitesBetween(verified.username, targetClean);
+  removeMutualFriendship(user, db.users[targetClean], targetClean);
 
   saveDatabase(db);
   broadcastPresenceUpdate();
@@ -4330,83 +4524,293 @@ app.get('/api/friends', (req, res) => {
 });
 
 app.get('/api/friends/search', (req, res) => {
-  const q = normalizeUsername((req.query.q as string) || '');
-  const tokenPayload = verifyAuthToken(extractTokenFromRequest(req));
-  const rawUser = tokenPayload?.username || (req.query.username as string) || (req.headers['x-user-id'] as string) || 'ahmad_kwt';
-  const cleanUser = normalizeUsername(rawUser) || 'ahmad_kwt';
-  const currentUser = db.users[cleanUser];
-  const friendSet = new Set((currentUser?.friends || []).map(f => normalizeUsername(f)));
-  const blockedSet = getBlockedSetForUser(cleanUser);
+  const rawUser = (req.query.username as string) || (req.headers['x-user-id'] as string);
+  const verified = requireVerifiedRequestUser(req, res, rawUser);
+  if (!verified) return;
 
-  const results = Object.values(db.users)
-    .filter(u => {
-      const uClean = normalizeUsername(u.username);
-      if (uClean === cleanUser || blockedSet.has(uClean)) return false;
-      if (!q) return true;
-      return (
-        uClean.includes(q) ||
-        u.displayName.toLowerCase().includes(q)
-      );
-    })
-    .map(u => ({
-      ...buildFriendSummary(u),
-      isFriend: friendSet.has(normalizeUsername(u.username))
-    }))
-    .slice(0, 15);
+  const q = normalizeUsername(String(req.query.q || '')).slice(0, 40);
+  const cleanUser = verified.username;
+  if (q.length < 2) {
+    return res.json({ success: true, results: [] });
+  }
+
+  const blockedSet = getBlockedSetForUser(cleanUser);
+  const scored: { user: UserRecord; score: number }[] = [];
+  for (const u of Object.values(db.users)) {
+    const uClean = normalizeUsername(u.username);
+    if (!uClean || uClean === cleanUser || blockedSet.has(uClean) || isInternalAccountUsername(uClean)) continue;
+    const display = String(u.displayName || '').trim().toLowerCase();
+    let score = -1;
+    if (uClean === q) score = 0;
+    else if (uClean.startsWith(q)) score = 1;
+    else if (display === q) score = 2;
+    else if (display.startsWith(q)) score = 3;
+    else if (uClean.includes(q)) score = 4;
+    else if (display.includes(q)) score = 5;
+    // Guest accounts are only discoverable by their exact username
+    if (score < 0 || (uClean.startsWith('guest_') && score !== 0)) continue;
+    scored.push({ user: u, score });
+  }
+
+  const results = scored
+    .sort((a, b) => a.score - b.score || (b.user.xp || 0) - (a.user.xp || 0))
+    .slice(0, 15)
+    .map(({ user: u }) => {
+      const relation = getFriendRelationStatus(cleanUser, u);
+      return {
+        ...buildFriendSummary(u, cleanUser),
+        isFriend: relation === 'FRIEND',
+        requestStatus: relation
+      };
+    });
 
   res.json({ success: true, results });
 });
 
-app.post('/api/friends/add', (req, res) => {
-  const { username, friendUsername } = req.body || {};
+/**
+ * Response for a request that is still waiting for the other player's approval.
+ *
+ * Legacy app builds (already installed on devices) call `/api/friends/add` and treat
+ * `success: true` as "friend added", showing «تمت الإضافة». For that endpoint we report
+ * `success: false` + `pending: true` with an explanatory message instead, so old builds show
+ * "request sent, waiting for approval" rather than a false "added" confirmation.
+ * New builds call `/api/friends/request` and receive the normal `success: true` contract.
+ */
+function sendPendingFriendRequestResponse(
+  res: express.Response,
+  legacyClient: boolean,
+  body: Record<string, unknown> & { status: 'REQUEST_SENT' | 'ALREADY_REQUESTED'; requestedFriend: { displayName?: string; username?: string } }
+) {
+  if (!legacyClient) {
+    return res.json({ success: true, ...body });
+  }
+  const name = body.requestedFriend?.displayName || body.requestedFriend?.username || '';
+  const message =
+    body.status === 'ALREADY_REQUESTED'
+      ? `⏳ طلب الصداقة إلى «${name}» مرسل مسبقاً وما زال بانتظار موافقته. حدّث اللعبة لإدارة طلباتك.`
+      : `📨 تم إرسال طلب صداقة إلى «${name}». ستظهر صداقتكما بعد موافقته على الطلب.`;
+  return res.json({
+    success: false,
+    pending: true,
+    status: body.status,
+    code: body.status,
+    error: message,
+    message,
+    requestedFriend: body.requestedFriend,
+    deliveredLive: body.deliveredLive
+  });
+}
+
+/**
+ * Sends a friend request. If the target already sent us a request, the
+ * friendship is accepted immediately (mutual intent).
+ */
+function handleFriendRequestSend(req: express.Request, res: express.Response, legacyClient = false) {
+  const { username, friendUsername, targetUsername } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
   if (!verified) return;
 
   const cleanUser = verified.username;
   const user = verified.user;
-  const targetClean = normalizeUsername(friendUsername);
+  const targetClean = normalizeUsername(friendUsername || targetUsername);
 
   if (!targetClean) {
-    return res.status(400).json({ error: 'يرجى إدخال اسم المستخدم الفريد للصديق' });
+    return res.status(400).json({ success: false, error: 'يرجى إدخال اسم المستخدم الفريد للصديق' });
   }
-
   if (targetClean === cleanUser) {
-    return res.status(400).json({ error: 'لا يمكنك إضافة نفسك كصديق' });
+    return res.status(400).json({ success: false, error: 'لا يمكنك إضافة نفسك كصديق' });
+  }
+  if (!consumeRateLimit(friendActionRateMap, cleanUser, FRIEND_ACTION_RATE_MAX, FRIEND_ACTION_RATE_WINDOW_MS)) {
+    return res.status(429).json({ success: false, code: 'RATE_LIMITED', error: 'محاولات كثيرة، انتظر قليلاً ثم حاول مجدداً' });
   }
 
   const targetUser = db.users[targetClean];
-  if (!targetUser) {
+  if (!targetUser || isInternalAccountUsername(targetClean)) {
     return res.status(404).json({
-      error: `لم يتم العثور على لاعب باسم المستخدم «@${targetClean}». تأكد من كتابة المعرف بشكل صحيح (مثال: dana_q8 أو fahad_q8)`
+      success: false,
+      error: `لم يتم العثور على لاعب باسم المستخدم «@${targetClean}». تأكد من كتابة المعرف بشكل صحيح`
+    });
+  }
+  if (isUserBlockedEitherWay(cleanUser, targetClean)) {
+    return res.status(403).json({ success: false, error: 'لا يمكن إضافة هذا اللاعب لوجود حظر بين الحسابين' });
+  }
+
+  ensureUserFields(user);
+  ensureUserFields(targetUser);
+
+  if (listHasUsername(user.friends, targetClean) && !listHasUsername(targetUser.friends, cleanUser)) {
+    // Legacy one-way entry: the other player never agreed (or removed us). Drop the stale entry
+    // and continue as a normal friend request instead of silently re-creating the friendship.
+    user.friends = (user.friends || []).filter(f => normalizeUsername(f) !== targetClean);
+  }
+
+  if (listHasUsername(user.friends, targetClean)) {
+    return res.status(400).json({
+      success: false,
+      code: 'ALREADY_FRIENDS',
+      error: `اللاعب «${targetUser.displayName}» مضاف بالفعل في قائمة أصدقائك`
     });
   }
 
-  if (isUserBlockedEitherWay(cleanUser, targetClean)) {
-    return res.status(403).json({ error: 'لا يمكن إضافة هذا اللاعب لوجود حظر بين الحسابين' });
+  // The target already asked to be our friend -> accept instantly
+  if (hasFriendRequest(user.incomingFriendRequests, targetClean)) {
+    if (user.friends!.length >= FRIENDS_MAX_COUNT || targetUser.friends!.length >= FRIENDS_MAX_COUNT) {
+      return res.status(400).json({ success: false, code: 'FRIENDS_LIMIT', error: 'تم بلوغ الحد الأقصى لعدد الأصدقاء' });
+    }
+    makeMutualFriends(user, targetUser);
+    saveDatabase(db);
+    sendToUserSockets(targetClean, {
+      type: 'FRIEND_REQUEST_ACCEPTED',
+      payload: { by: buildFriendSummary(user, targetClean) }
+    });
+    pushPresenceToUser(cleanUser);
+    pushPresenceToUser(targetClean);
+    return res.json({
+      success: true,
+      status: 'ACCEPTED',
+      addedFriend: buildFriendSummary(targetUser, cleanUser),
+      user: sanitizeUserForClient(user),
+      ...getFriendsPayloadForUser(cleanUser)
+    });
   }
 
-  if (!Array.isArray(user.friends)) user.friends = [];
-  if (!Array.isArray(targetUser.friends)) targetUser.friends = [];
-
-  if (user.friends.some((f: string) => normalizeUsername(f) === targetClean)) {
-    return res.status(400).json({ error: `اللاعب «${targetUser.displayName}» مضاف بالفعل في قائمة أصدقائك` });
+  if (hasFriendRequest(user.outgoingFriendRequests, targetClean)) {
+    return sendPendingFriendRequestResponse(res, legacyClient, {
+      status: 'ALREADY_REQUESTED',
+      requestedFriend: buildFriendSummary(targetUser, cleanUser),
+      user: sanitizeUserForClient(user),
+      ...getFriendsPayloadForUser(cleanUser)
+    });
   }
 
-  user.friends.push(targetUser.username);
-  if (!targetUser.friends.some((f: string) => normalizeUsername(f) === cleanUser)) {
-    targetUser.friends.push(user.username);
+  user.outgoingFriendRequests = pruneFriendRequestList(user.outgoingFriendRequests);
+  targetUser.incomingFriendRequests = pruneFriendRequestList(targetUser.incomingFriendRequests);
+  if (user.outgoingFriendRequests.length >= FRIEND_REQUEST_MAX_OUTGOING) {
+    return res.status(400).json({
+      success: false,
+      code: 'TOO_MANY_PENDING',
+      error: 'لديك عدد كبير من طلبات الصداقة المعلقة، ألغِ بعضها أولاً'
+    });
+  }
+  if (targetUser.incomingFriendRequests.length >= FRIEND_REQUEST_MAX_INCOMING) {
+    return res.status(400).json({
+      success: false,
+      code: 'TARGET_INBOX_FULL',
+      error: 'لا يمكن لهذا اللاعب استقبال طلبات صداقة جديدة حالياً'
+    });
   }
 
+  const now = Date.now();
+  user.outgoingFriendRequests.push({ username: targetClean, createdAt: now });
+  targetUser.incomingFriendRequests.push({ username: cleanUser, createdAt: now });
   saveDatabase(db);
-  broadcastPresenceUpdate();
 
-  const payload = getFriendsPayloadForUser(cleanUser);
+  const deliveredLive = sendToUserSockets(targetClean, {
+    type: 'FRIEND_REQUEST_RECEIVED',
+    payload: { from: { ...buildFriendSummary(user, targetClean), requestedAt: now } }
+  });
+  pushPresenceToUser(cleanUser);
+  pushPresenceToUser(targetClean);
+
+  sendPendingFriendRequestResponse(res, legacyClient, {
+    status: 'REQUEST_SENT',
+    deliveredLive,
+    requestedFriend: buildFriendSummary(targetUser, cleanUser),
+    user: sanitizeUserForClient(user),
+    ...getFriendsPayloadForUser(cleanUser)
+  });
+}
+
+// Legacy endpoint used by app builds already installed on devices (see sendPendingFriendRequestResponse)
+app.post('/api/friends/add', (req, res) => handleFriendRequestSend(req, res, true));
+app.post('/api/friends/request', (req, res) => handleFriendRequestSend(req, res, false));
+
+app.post('/api/friends/requests/accept', (req, res) => {
+  const { username, fromUsername } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+
+  const cleanUser = verified.username;
+  const user = verified.user;
+  const fromClean = normalizeUsername(fromUsername);
+  const fromUser = db.users[fromClean];
+  ensureUserFields(user);
+
+  if (!fromClean || !fromUser || !hasFriendRequest(user.incomingFriendRequests, fromClean)) {
+    return res.status(404).json({ success: false, code: 'REQUEST_NOT_FOUND', error: 'طلب الصداقة غير موجود أو انتهت صلاحيته' });
+  }
+  if (isUserBlockedEitherWay(cleanUser, fromClean)) {
+    clearFriendRequestsBetween(user, fromUser);
+    saveDatabase(db);
+    return res.status(403).json({ success: false, error: 'لا يمكن قبول الطلب لوجود حظر بين الحسابين' });
+  }
+  ensureUserFields(fromUser);
+  if (user.friends!.length >= FRIENDS_MAX_COUNT || fromUser.friends!.length >= FRIENDS_MAX_COUNT) {
+    return res.status(400).json({ success: false, code: 'FRIENDS_LIMIT', error: 'تم بلوغ الحد الأقصى لعدد الأصدقاء' });
+  }
+
+  makeMutualFriends(user, fromUser);
+  saveDatabase(db);
+  sendToUserSockets(fromClean, {
+    type: 'FRIEND_REQUEST_ACCEPTED',
+    payload: { by: buildFriendSummary(user, fromClean) }
+  });
+  pushPresenceToUser(cleanUser);
+  pushPresenceToUser(fromClean);
+
   res.json({
     success: true,
-    addedFriend: buildFriendSummary(targetUser),
+    status: 'ACCEPTED',
+    addedFriend: buildFriendSummary(fromUser, cleanUser),
     user: sanitizeUserForClient(user),
-    ...payload
+    ...getFriendsPayloadForUser(cleanUser)
   });
+});
+
+app.post('/api/friends/requests/decline', (req, res) => {
+  const { username, fromUsername } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+
+  const cleanUser = verified.username;
+  const user = verified.user;
+  const fromClean = normalizeUsername(fromUsername);
+  ensureUserFields(user);
+  const fromUser = db.users[fromClean];
+  user.incomingFriendRequests = (user.incomingFriendRequests || []).filter(r => normalizeUsername(r.username) !== fromClean);
+  if (fromUser) {
+    fromUser.outgoingFriendRequests = (fromUser.outgoingFriendRequests || []).filter(
+      r => normalizeUsername(r.username) !== cleanUser
+    );
+  }
+  saveDatabase(db);
+  pushPresenceToUser(cleanUser);
+  if (fromUser) pushPresenceToUser(fromClean);
+
+  res.json({ success: true, status: 'DECLINED', user: sanitizeUserForClient(user), ...getFriendsPayloadForUser(cleanUser) });
+});
+
+app.post('/api/friends/requests/cancel', (req, res) => {
+  const { username, toUsername } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+
+  const cleanUser = verified.username;
+  const user = verified.user;
+  const toClean = normalizeUsername(toUsername);
+  ensureUserFields(user);
+  const toUser = db.users[toClean];
+  user.outgoingFriendRequests = (user.outgoingFriendRequests || []).filter(r => normalizeUsername(r.username) !== toClean);
+  if (toUser) {
+    toUser.incomingFriendRequests = (toUser.incomingFriendRequests || []).filter(
+      r => normalizeUsername(r.username) !== cleanUser
+    );
+  }
+  saveDatabase(db);
+  pushPresenceToUser(cleanUser);
+  if (toUser) pushPresenceToUser(toClean);
+
+  res.json({ success: true, status: 'CANCELLED', user: sanitizeUserForClient(user), ...getFriendsPayloadForUser(cleanUser) });
 });
 
 app.post('/api/friends/remove', (req, res) => {
@@ -4417,15 +4821,17 @@ app.post('/api/friends/remove', (req, res) => {
   const cleanUser = verified.username;
   const user = verified.user;
   const targetClean = normalizeUsername(friendUsername);
-
-  user.friends = (user.friends || []).filter((f: string) => normalizeUsername(f) !== targetClean);
-  const targetUser = db.users[targetClean];
-  if (targetUser && Array.isArray(targetUser.friends)) {
-    targetUser.friends = targetUser.friends.filter((f: string) => normalizeUsername(f) !== cleanUser);
+  if (!targetClean) {
+    return res.status(400).json({ success: false, error: 'يرجى تحديد الصديق المراد إزالته' });
   }
 
+  const targetUser = db.users[targetClean];
+  removeMutualFriendship(user, targetUser, targetClean);
+  removeRoomInvitesBetween(cleanUser, targetClean);
+
   saveDatabase(db);
-  broadcastPresenceUpdate();
+  pushPresenceToUser(cleanUser);
+  if (targetUser) pushPresenceToUser(targetClean);
 
   const payload = getFriendsPayloadForUser(cleanUser);
   res.json({
@@ -4435,81 +4841,101 @@ app.post('/api/friends/remove', (req, res) => {
   });
 });
 
-app.post('/api/friends/invite', (req, res) => {
-  const { fromUsername, toUsername, roomCode, roomName, categoryId, stagesCount } = req.body || {};
-  const verified = requireVerifiedRequestUser(req, res, fromUsername);
-  if (!verified) return;
+type RoomInviteResult =
+  | { ok: true; invite: ServerRoomInvite; deliveredLive: boolean }
+  | { ok: false; status: number; code: string; error: string };
 
-  const senderClean = verified.username;
-  const senderUser = verified.user;
-  const targetClean = normalizeUsername(toUsername);
-  const cleanCode = (roomCode || '').trim().toUpperCase();
+/**
+ * Single authoritative path for room invites (used by REST and WebSocket).
+ * Room metadata is always taken from the live server room, never from the client.
+ */
+function createRoomInvite(senderClean: string, rawTarget: string, rawRoomCode: string): RoomInviteResult {
+  const targetClean = normalizeUsername(rawTarget);
+  const cleanCode = String(rawRoomCode || '').trim().toUpperCase();
+  const senderUser = db.users[senderClean];
 
-  if (!targetClean || !cleanCode) {
-    return res.status(400).json({ error: 'بيانات الدعوة غير مكتملة' });
+  if (!senderUser || !targetClean || !cleanCode) {
+    return { ok: false, status: 400, code: 'INVALID_INVITE', error: 'بيانات الدعوة غير مكتملة' };
   }
-
+  if (targetClean === senderClean) {
+    return { ok: false, status: 400, code: 'INVALID_INVITE', error: 'لا يمكنك دعوة نفسك' };
+  }
   const targetUser = db.users[targetClean];
   if (!targetUser) {
-    return res.status(404).json({ error: 'اللاعب المدعو غير موجود' });
+    return { ok: false, status: 404, code: 'USER_NOT_FOUND', error: 'اللاعب المدعو غير موجود' };
   }
-
   if (isUserBlockedEitherWay(senderClean, targetClean)) {
-    return res.status(403).json({ error: 'لا يمكن إرسال دعوة لهذا اللاعب لوجود حظر بين الحسابين' });
+    return { ok: false, status: 403, code: 'BLOCKED', error: 'لا يمكن إرسال دعوة لهذا اللاعب لوجود حظر بين الحسابين' };
+  }
+  if (!isMutualFriend(senderClean, targetClean)) {
+    return { ok: false, status: 403, code: 'NOT_FRIENDS', error: 'يمكنك دعوة أصدقائك فقط، أرسل طلب صداقة أولاً' };
   }
 
   const room = activeRooms[cleanCode];
-  if (room) {
-    const isSenderInRoom = Object.values(room.players).some(
-      p => normalizeUsername(p.username) === senderClean
-    );
-    if (!isSenderInRoom) {
-      return res.status(403).json({ error: 'لا يمكنك إرسال دعوة لغرفة لست عضواً فيها' });
-    }
+  if (!room) {
+    return { ok: false, status: 404, code: 'ROOM_NOT_FOUND', error: 'الغرفة غير موجودة أو انتهت' };
+  }
+  const players = Object.values(room.players || {});
+  if (!players.some(p => normalizeUsername(p.username) === senderClean)) {
+    return { ok: false, status: 403, code: 'NOT_ROOM_MEMBER', error: 'لا يمكنك إرسال دعوة لغرفة لست عضواً فيها' };
+  }
+  if (room.state !== 'WAITING') {
+    return { ok: false, status: 409, code: 'ROOM_NOT_WAITING', error: 'المباراة بدأت بالفعل، لا يمكن إرسال دعوات الآن' };
+  }
+  if (players.some(p => normalizeUsername(p.username) === targetClean)) {
+    return { ok: false, status: 409, code: 'ALREADY_IN_ROOM', error: 'صديقك موجود في الغرفة بالفعل' };
+  }
+  const humanCount = players.filter(p => !String(p.id || '').startsWith('bot_')).length;
+  if (humanCount >= normalizeMaxPlayers(room.maxPlayers)) {
+    return { ok: false, status: 409, code: 'ROOM_FULL', error: 'الغرفة ممتلئة' };
+  }
+  if (!consumeRateLimit(roomInviteRateMap, senderClean, ROOM_INVITE_RATE_MAX, ROOM_INVITE_RATE_WINDOW_MS)) {
+    return { ok: false, status: 429, code: 'RATE_LIMITED', error: 'أرسلت دعوات كثيرة، انتظر قليلاً' };
   }
 
   const invite: ServerRoomInvite = {
-    id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `inv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
     fromUsername: senderUser.username,
     fromDisplayName: senderUser.displayName || 'صديق',
     fromAvatar: senderUser.avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
     toUsername: targetUser.username,
     roomCode: cleanCode,
-    roomName: roomName || room?.roomName || `غرفة ${senderUser.displayName || 'خاصة'}`,
-    categoryId: categoryId || room?.categoryId || 'kuwait_heritage',
-    stagesCount: Number(stagesCount) || room?.stagesCount || 50,
+    roomName: room.roomName || `غرفة ${senderUser.displayName || 'خاصة'}`,
+    categoryId: room.categoryId || 'kuwait_heritage',
+    stagesCount: Number(room.stagesCount) || 50,
     createdAt: Date.now()
   };
 
-  if (!pendingRoomInvites[targetClean]) {
-    pendingRoomInvites[targetClean] = [];
-  }
-  // Avoid duplicate invites for same roomCode
+  // One live invite per (sender, room) pair
   pendingRoomInvites[targetClean] = [
     invite,
-    ...pendingRoomInvites[targetClean].filter(i => i.roomCode !== cleanCode)
+    ...(pendingRoomInvites[targetClean] || []).filter(
+      i => !(i.roomCode === cleanCode && normalizeUsername(i.fromUsername) === senderClean)
+    )
   ].slice(0, 10);
 
-  // Push real-time WebSocket notification to all active sockets of targetClean
-  const targetSockets = userPresenceSockets.get(targetClean);
-  let deliveredLive = false;
-  if (targetSockets) {
-    const wsMsg = JSON.stringify({
-      type: 'ROOM_INVITE_RECEIVED',
-      payload: { invite }
-    });
-    targetSockets.forEach(s => {
-      if (s.readyState === WebSocket.OPEN) {
-        s.send(wsMsg);
-        deliveredLive = true;
-      }
-    });
-  }
+  const deliveredLive = sendToUserSockets(targetClean, {
+    type: 'ROOM_INVITE_RECEIVED',
+    payload: { invite }
+  });
+  pushPresenceToUser(targetClean);
 
+  return { ok: true, invite, deliveredLive };
+}
+
+app.post('/api/friends/invite', (req, res) => {
+  const { fromUsername, toUsername, roomCode } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, fromUsername);
+  if (!verified) return;
+
+  const result = createRoomInvite(verified.username, toUsername, roomCode);
+  if (!result.ok) {
+    return res.status(result.status).json({ success: false, code: result.code, error: result.error });
+  }
   res.json({
     success: true,
-    invite,
-    deliveredLive
+    invite: result.invite,
+    deliveredLive: result.deliveredLive
   });
 });
 
@@ -4519,11 +4945,14 @@ app.post('/api/friends/invites/dismiss', (req, res) => {
   if (!verified) return;
 
   const cleanUser = verified.username;
+  const cleanCode = String(roomCode || '').trim().toUpperCase();
   if (pendingRoomInvites[cleanUser]) {
     pendingRoomInvites[cleanUser] = pendingRoomInvites[cleanUser].filter(
-      inv => inv.id !== inviteId && inv.roomCode !== roomCode
+      inv => !((inviteId && inv.id === inviteId) || (cleanCode && inv.roomCode === cleanCode))
     );
+    if (pendingRoomInvites[cleanUser].length === 0) delete pendingRoomInvites[cleanUser];
   }
+  pushPresenceToUser(cleanUser);
   res.json({
     success: true,
     pendingInvites: pendingRoomInvites[cleanUser] || []
@@ -4585,6 +5014,30 @@ CREATE TABLE IF NOT EXISTS online_matches (
 // Create HTTP server for Express and WebSockets
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
+
+// Terminate sockets that stop answering pings so their users flip to OFFLINE for friends
+const PRESENCE_HEARTBEAT_INTERVAL_MS = 30 * 1000;
+const presenceHeartbeatTimer = setInterval(() => {
+  wss.clients.forEach(client => {
+    const c = client as WebSocket & { isAlive?: boolean };
+    if (c.isAlive === false) {
+      try {
+        c.terminate();
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+    c.isAlive = false;
+    try {
+      c.ping();
+    } catch {
+      // Ignore
+    }
+  });
+}, PRESENCE_HEARTBEAT_INTERVAL_MS);
+presenceHeartbeatTimer.unref?.();
+wss.on('close', () => clearInterval(presenceHeartbeatTimer));
 
 function broadcastToRoom(roomCode: string, payload: unknown, excludePlayerId?: string) {
   const sockets = roomSockets[roomCode];
@@ -6275,13 +6728,29 @@ wss.on('connection', (ws, req) => {
   const registerSocketUsername = (rawUsername?: string) => {
     const clean = normalizeUsername(rawUsername);
     if (!clean) return;
+    if (boundUsername && boundUsername !== clean) {
+      const previousSet = userPresenceSockets.get(boundUsername);
+      if (previousSet) {
+        previousSet.delete(ws);
+        if (previousSet.size === 0) userPresenceSockets.delete(boundUsername);
+      }
+      userLastSeen.set(boundUsername, Date.now());
+      lastPresencePayloadBySocket.delete(ws);
+    }
+    const isNewBinding = !userPresenceSockets.get(clean)?.has(ws);
     boundUsername = clean;
     if (!userPresenceSockets.has(clean)) {
       userPresenceSockets.set(clean, new Set());
     }
     userPresenceSockets.get(clean)!.add(ws);
-    userLastSeen.set(clean, Date.now());
+    if (isNewBinding) userLastSeen.set(clean, Date.now());
   };
+
+  // Heartbeat bookkeeping so half-open connections (backgrounded phones, lost networks) go offline
+  (ws as any).isAlive = true;
+  ws.on('pong', () => {
+    (ws as any).isAlive = true;
+  });
 
   // Check initial WebSocket handshake URL / headers for auth token
   try {
@@ -6296,6 +6765,7 @@ wss.on('connection', (ws, req) => {
     if (initialPayload) {
       authenticatedUsername = initialPayload.username;
       registerSocketUsername(initialPayload.username);
+      broadcastPresenceUpdate();
     }
   } catch {
     // Ignore URL parse issues
@@ -6454,68 +6924,37 @@ wss.on('connection', (ws, req) => {
           const verifiedUser = verifySocketCaller(msg, payload?.username);
           if (!verifiedUser) break;
           registerSocketUsername(verifiedUser);
-          ws.send(
+          // Always answer the registering socket with a fresh snapshot
+          sendPresencePayloadToSocket(
+            ws,
             JSON.stringify({
               type: 'FRIENDS_PRESENCE_UPDATED',
               payload: getFriendsPayloadForUser(verifiedUser)
-            })
+            }),
+            true
           );
           broadcastPresenceUpdate();
           break;
         }
 
         case 'SEND_ROOM_INVITE': {
-          const { fromUsername, toUsername, roomCode, roomName, categoryId, stagesCount } = payload || {};
+          const { fromUsername, toUsername, roomCode } = payload || {};
           const verifiedUser = verifySocketCaller(msg, fromUsername);
           if (!verifiedUser) break;
 
-          const senderClean = verifiedUser;
-          const targetClean = normalizeUsername(toUsername);
-          const cleanCode = (roomCode || '').trim().toUpperCase();
-          const senderUser = db.users[senderClean];
-          const targetUser = db.users[targetClean];
-
-          if (targetUser && cleanCode && !isUserBlockedEitherWay(senderClean, targetClean)) {
-            const invite: ServerRoomInvite = {
-              id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              fromUsername: senderUser?.username || senderClean,
-              fromDisplayName: senderUser?.displayName || 'صديق',
-              fromAvatar: senderUser?.avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
-              toUsername: targetUser.username,
-              roomCode: cleanCode,
-              roomName: roomName || `غرفة ${senderUser?.displayName || 'خاصة'}`,
-              categoryId: categoryId || 'kuwait_heritage',
-              stagesCount: Number(stagesCount) || 50,
-              createdAt: Date.now()
-            };
-
-            if (!pendingRoomInvites[targetClean]) {
-              pendingRoomInvites[targetClean] = [];
-            }
-            pendingRoomInvites[targetClean] = [
-              invite,
-              ...pendingRoomInvites[targetClean].filter(i => i.roomCode !== cleanCode)
-            ].slice(0, 10);
-
-            const targetSockets = userPresenceSockets.get(targetClean);
-            let deliveredLive = false;
-            if (targetSockets) {
-              const inviteMsg = JSON.stringify({
-                type: 'ROOM_INVITE_RECEIVED',
-                payload: { invite }
-              });
-              targetSockets.forEach(s => {
-                if (s.readyState === WebSocket.OPEN) {
-                  s.send(inviteMsg);
-                  deliveredLive = true;
-                }
-              });
-            }
-
+          const result = createRoomInvite(verifiedUser, toUsername, roomCode);
+          if (result.ok) {
             ws.send(
               JSON.stringify({
                 type: 'ROOM_INVITE_SENT',
-                payload: { invite, deliveredLive }
+                payload: { invite: result.invite, deliveredLive: result.deliveredLive }
+              })
+            );
+          } else {
+            ws.send(
+              JSON.stringify({
+                type: 'ROOM_INVITE_FAILED',
+                payload: { code: result.code, message: result.error, toUsername: normalizeUsername(toUsername) }
               })
             );
           }
@@ -7466,6 +7905,7 @@ wss.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     allLobbySockets.delete(ws);
+    lastPresencePayloadBySocket.delete(ws);
     if (boundUsername) {
       const setForUser = userPresenceSockets.get(boundUsername);
       if (setForUser) {

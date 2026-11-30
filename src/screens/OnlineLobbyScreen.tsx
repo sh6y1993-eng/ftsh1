@@ -512,24 +512,14 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     try {
       const uname = userRef.current?.username?.trim();
       if (!uname) return;
-      const localFriends = userRef.current?.friends || [];
-      const [res, cloudData] = await Promise.all([
-        fetch(`/api/friends?username=${encodeURIComponent(uname)}`).catch(() => null),
-        realtimeSync.fetchCloudFriendsAndSuggestions(uname, localFriends).catch(() => null)
-      ]);
-      const merged = new Map<string, FriendProfileSummary>();
-      for (const cf of cloudData?.friends || []) {
-        if (cf?.username) merged.set(cf.username.toLowerCase(), cf);
-      }
+      // Server is the single source of truth for friendships & presence
+      const res = await fetch(`/api/friends?username=${encodeURIComponent(uname)}`).catch(() => null);
       if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
         const data = await res.json().catch(() => null);
         if (data?.success && Array.isArray(data.friends)) {
-          for (const sf of data.friends as FriendProfileSummary[]) {
-            if (sf?.username) merged.set(sf.username.toLowerCase(), sf);
-          }
+          setFriendsList(data.friends as FriendProfileSummary[]);
         }
       }
-      setFriendsList(Array.from(merged.values()));
     } catch {
       // Ignore
     }
@@ -544,47 +534,31 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     const fromUname = userRef.current?.username?.trim();
     if (!code || !fromUname) return;
     sounds.playTap();
-    const inviteObj = {
-      id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      fromUsername: fromUname,
-      fromDisplayName: userRef.current?.displayName || defaultFirstName,
-      fromAvatar: userRef.current?.avatar || 'https://api.dicebear.com/7.x/bottts/svg?seed=host',
-      toUsername: friend.username,
-      roomCode: code,
-      roomName: overrideRoomName || activeRoom?.roomName || roomName,
-      categoryId: activeRoom?.categoryId || selectedCategory,
-      stagesCount: activeRoom?.stagesCount || stagesCount,
-      createdAt: Date.now()
-    };
     try {
-      const [res, cloudSent] = await Promise.all([
-        fetch('/api/friends/invite', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fromUsername: fromUname,
-            toUsername: friend.username,
-            roomCode: code,
-            roomName: inviteObj.roomName,
-            categoryId: inviteObj.categoryId,
-            stagesCount: inviteObj.stagesCount
-          })
-        }).catch(() => null),
-        realtimeSync.sendCloudRoomInvite(inviteObj).catch(() => false)
-      ]);
-      let serverOk = false;
-      if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-        const data = await res.json().catch(() => null);
-        serverOk = Boolean(data?.success);
-      }
-      if (serverOk || cloudSent) {
+      const res = await fetch('/api/friends/invite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromUsername: fromUname,
+          toUsername: friend.username,
+          roomCode: code
+        })
+      }).catch(() => null);
+      const data =
+        res && (res.headers.get('content-type') || '').includes('application/json')
+          ? await res.json().catch(() => null)
+          : null;
+      if (res?.ok && data?.success) {
         sounds.playMultiplayerWordScore(2, 0);
         setInvitedMap(prev => ({ ...prev, [friend.username]: true }));
         setInviteToast(
           `📩 تم إرسال دعوة مباشرة إلى «${friend.displayName}» (@${friend.username}) للانضمام إلى الغرفة #${code}!`
         );
-        setTimeout(() => setInviteToast(null), 3500);
+      } else {
+        sounds.playError();
+        setInviteToast(`⚠️ ${data?.error || 'تعذر إرسال الدعوة حالياً، حاول مرة أخرى'}`);
       }
+      setTimeout(() => setInviteToast(null), 3500);
     } catch {
       // Ignore
     }

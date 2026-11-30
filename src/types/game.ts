@@ -168,6 +168,22 @@ export interface FriendProfileSummary {
   activeRoomCode?: string;
   activeRoomName?: string;
   lastSeenAt?: number;
+  /** Relationship to the viewing player (search results only). */
+  requestStatus?: FriendRelationStatus;
+  isFriend?: boolean;
+  /** When the pending friend request was created (request lists only). */
+  requestedAt?: number;
+}
+
+export type FriendRelationStatus = 'FRIEND' | 'OUTGOING' | 'INCOMING' | 'NONE';
+
+/** Authoritative friends snapshot pushed by the server (REST + FRIENDS_PRESENCE_UPDATED). */
+export interface FriendsSnapshot {
+  friends: FriendProfileSummary[];
+  suggestions: FriendProfileSummary[];
+  pendingInvites: RoomInviteNotification[];
+  incomingRequests: FriendProfileSummary[];
+  outgoingRequests: FriendProfileSummary[];
 }
 
 export interface RoomInviteNotification {

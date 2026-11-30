@@ -536,6 +536,7 @@ async function runSuite() {
   // DOMAIN 4: الأصدقاء والدعوات
   // =========================================================================
   {
+    // A sends a friend request to B (friendship requires B's consent)
     const addRes = await api(
       '/api/friends/add',
       'POST',
@@ -548,20 +549,51 @@ async function runSuite() {
       { username: userA, friendUsername: userC },
       tokenB
     );
+    const acceptRes = await api(
+      '/api/friends/requests/accept',
+      'POST',
+      { username: userB, fromUsername: userA },
+      tokenB
+    );
+    // Invites are only allowed into a live WAITING room the sender belongs to
+    const inviteRoomRes = await api(
+      '/api/rooms/create',
+      'POST',
+      {
+        roomName: 'غرفة دعوة الأصدقاء',
+        player: { id: 'p_host_a_invite', username: userA, displayName: 'بطل أ', avatar: '' },
+        categoryId: 'kuwait_heritage',
+        stagesCount: 20,
+        isPublic: false
+      },
+      tokenA
+    );
+    const inviteRoomCode = inviteRoomRes.data.room?.code || '';
     const inviteRes = await api(
       '/api/friends/invite',
       'POST',
-      { fromUsername: userA, toUsername: userB, roomCode, roomName: 'غرفة الاختبار المعزولة' },
+      { fromUsername: userA, toUsername: userB, roomCode: inviteRoomCode, roomName: 'غرفة الاختبار المعزولة' },
+      tokenA
+    );
+    // Clean up: close the temporary invite room so later domains start from a clean state
+    await api(
+      '/api/rooms/leave',
+      'POST',
+      { code: inviteRoomCode, playerId: 'p_host_a_invite', username: userA },
       tokenA
     );
     record(
       '4. الأصدقاء والدعوات',
       'إضافة ودعوة الأصدقاء ومنع تنفيذ العمليات نيابة عن لاعب آخر',
-      'التحقق من نجاح إضافة الصديق وإرسال الدعوة ورفض انتحال الهوية',
-      'إضافة B لصداقة A بتوكن A، ثم محاولة B الإضافة باسم A بتوكن B',
-      'نجاح الإضافة والدعوة (200) ورفض الانتحال (403)',
-      `add=${addRes.status}, spoofAdd=${spoofAdd.status}, invite=${inviteRes.status}`,
-      addRes.status === 200 && spoofAdd.status === 403 && inviteRes.status === 200
+      'التحقق من نجاح طلب الصداقة وقبوله وإرسال الدعوة ورفض انتحال الهوية',
+      'A يرسل طلب صداقة إلى B، B يقبل، ثم A يدعو B لغرفة انتظار، ومحاولة B الإضافة باسم A بتوكن B',
+      'نجاح الطلب والقبول والدعوة (200) ورفض الانتحال (403)',
+      `add=${addRes.status}/${addRes.data?.status}, accept=${acceptRes.status}, spoofAdd=${spoofAdd.status}, invite=${inviteRes.status}`,
+      addRes.status === 200 &&
+        addRes.data?.status === 'REQUEST_SENT' &&
+        acceptRes.status === 200 &&
+        spoofAdd.status === 403 &&
+        inviteRes.status === 200
     );
   }
 
