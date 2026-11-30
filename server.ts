@@ -1366,6 +1366,9 @@ const RESTORED_PLAYING_ROOM_ABANDON_MS = 10 * 60 * 1000;
 const RESTORED_ROOM_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const DUPLICATE_CREATE_WINDOW_MS = 20 * 1000;
 const BATTLE_CARD_COOLDOWN_MS = 2 * 60 * 1000;
+// Solo power-ups (freeze time, double boost, time extend): one use per power-up every minute per player
+const SOLO_POWERUP_COOLDOWN_MS = 60 * 1000;
+const soloPowerUpLastUsedAt = new Map<string, number>();
 const ACTIVE_ROOMS_SNAPSHOT_INTERVAL_MS = 5000;
 const waitingRoomRemovalTimers = new Map<string, NodeJS.Timeout>();
 // Server-authoritative Solo Stage sessions
@@ -3690,6 +3693,18 @@ app.post('/api/stage/use-powerup', (req, res) => {
     if (count <= 0) {
       return res.status(400).json({ error: 'لا تملك رصيداً كافياً من هذا المعزز في حقيبتك' });
     }
+
+    const cooldownKey = `${cleanUser}:${powerUpId}`;
+    const sinceLastUse = Date.now() - (soloPowerUpLastUsedAt.get(cooldownKey) || 0);
+    if (sinceLastUse < SOLO_POWERUP_COOLDOWN_MS) {
+      const remainingSeconds = Math.ceil((SOLO_POWERUP_COOLDOWN_MS - sinceLastUse) / 1000);
+      return res.status(429).json({
+        error: `يمكنك استخدام هذه المساعدة بعد ${remainingSeconds} ثانية`,
+        code: 'POWERUP_COOLDOWN',
+        remainingSeconds
+      });
+    }
+    soloPowerUpLastUsedAt.set(cooldownKey, Date.now());
 
     if (session) {
       if (powerUpId === 'DOUBLE_BOOST' && session.doubleBoostActive) {

@@ -106,6 +106,21 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const [showHintsPickerModal, setShowHintsPickerModal] = useState(false);
   const [showStoreModal, setShowStoreModal] = useState(false);
   const [freezeSecondsRemaining, setFreezeSecondsRemaining] = useState(0);
+  // Solo power-ups can be used once per minute each (server-enforced); timestamp when each is usable again
+  const [powerUpReadyAt, setPowerUpReadyAt] = useState<Record<string, number>>({});
+  const [powerUpClock, setPowerUpClock] = useState(() => Date.now());
+  const hasPowerUpCooldown = Object.values(powerUpReadyAt).some(t => t > powerUpClock);
+  useEffect(() => {
+    if (!hasPowerUpCooldown) return;
+    const t = setInterval(() => setPowerUpClock(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasPowerUpCooldown]);
+  const powerUpCooldownLeft = (id: string) => Math.max(0, Math.ceil(((powerUpReadyAt[id] || 0) - powerUpClock) / 1000));
+  const startPowerUpCooldown = (id: string, seconds = 60) => {
+    const now = Date.now();
+    setPowerUpClock(now);
+    setPowerUpReadyAt(prev => ({ ...prev, [id]: now + seconds * 1000 }));
+  };
   const [doubleBoostActive, setDoubleBoostActive] = useState(false);
   const [stageSessionId, setStageSessionId] = useState<string | null>(null);
 
@@ -385,6 +400,11 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
 
     if (puId === 'FREEZE_TIME' && freezeSecondsRemaining > 0) return;
     if (puId === 'DOUBLE_BOOST' && doubleBoostActive) return;
+    if (powerUpCooldownLeft(puId) > 0) {
+      sounds.playError();
+      setStatusBanner(`⏳ يمكنك استخدام هذه المساعدة بعد ${powerUpCooldownLeft(puId)} ثانية`);
+      return;
+    }
 
     // Validate & deduct power-up on server first
     try {
@@ -401,11 +421,18 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const data = await res.json();
+        if (res.status === 429 && data.code === 'POWERUP_COOLDOWN') {
+          sounds.playError();
+          startPowerUpCooldown(puId, Number(data.remainingSeconds) || 60);
+          setStatusBanner(`⏳ ${data.error}`);
+          return;
+        }
         if (!res.ok || !data.success) {
           sounds.playError();
           setShowStoreModal(true);
           return;
         }
+        startPowerUpCooldown(puId);
         if (data.user) {
           const saved = saveUserToLocalMap(data.user);
           onUpdateUser(saved);
@@ -1462,7 +1489,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
               >
                 <span>❄️ تجميد الوقت</span>
                 <span className="px-1.5 rounded-full bg-cyan-400/20 text-cyan-200 font-mono text-[10px]">
-                  ×{user?.powerUps?.FREEZE_TIME ?? 0}
+                  {powerUpCooldownLeft('FREEZE_TIME') > 0 ? `${powerUpCooldownLeft('FREEZE_TIME')}ث` : `×${user?.powerUps?.FREEZE_TIME ?? 0}`}
                 </span>
               </button>
 
@@ -2035,7 +2062,14 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
                       })
                     });
                     const data = await res.json();
+                    if (res.status === 429 && data.code === 'POWERUP_COOLDOWN') {
+                      sounds.playError();
+                      startPowerUpCooldown('TIME_EXTEND', Number(data.remainingSeconds) || 60);
+                      setStatusBanner(`⏳ ${data.error}`);
+                      return;
+                    }
                     if (data.success && data.user) {
+                      startPowerUpCooldown('TIME_EXTEND');
                       const saved = saveUserToLocalMap(data.user);
                       onUpdateUser(saved);
                       syncProfileWithSupabase(saved);
