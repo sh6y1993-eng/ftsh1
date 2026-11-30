@@ -1371,6 +1371,10 @@ const SOLO_POWERUP_COOLDOWN_MS = 60 * 1000;
 const soloPowerUpLastUsedAt = new Map<string, number>();
 const ACTIVE_ROOMS_SNAPSHOT_INTERVAL_MS = 5000;
 const waitingRoomRemovalTimers = new Map<string, NodeJS.Timeout>();
+// The always-on server never restarts, so finished rooms must be cleaned up explicitly
+const FINISHED_ROOM_IDLE_CLEANUP_MS = 5 * 60 * 1000;
+const FINISHED_ROOM_MAX_AGE_MS = 30 * 60 * 1000;
+const finishedRoomFirstSeenAt = new Map<string, number>();
 // Server-authoritative Solo Stage sessions
 const activeStageSessions: Record<string, ActiveStageSession> = {};
 
@@ -5340,7 +5344,10 @@ app.get('/api/rooms/:code', (req, res) => {
 app.get('/api/rooms/active-for-player/:username', (req, res) => {
   const cleanUser = normalizeUsername(req.params.username);
   const playerId = (req.query.playerId as string) || '';
+  // A finished match is never resumed automatically: otherwise leaving the victory screen
+  // sends the player straight back to it from the lobby.
   const foundRoom = Object.values(activeRooms).find(r =>
+    r.state !== 'FINISHED' &&
     Object.values(r.players).some(
       p => (playerId && p.id === playerId) || (cleanUser && normalizeUsername(p.username) === cleanUser)
     )
@@ -8349,6 +8356,30 @@ async function startServer() {
     startPeriodicBackupSchedule(DB_FILE, { backupDir: BACKUP_DIR, testDbFile: TEST_DB_FILE });
   });
 }
+
+/** Removes finished rooms once nobody is connected for a while, or after a hard maximum age. */
+function sweepFinishedRooms(now = Date.now()) {
+  for (const code of [...finishedRoomFirstSeenAt.keys()]) {
+    if (activeRooms[code]?.state !== 'FINISHED') finishedRoomFirstSeenAt.delete(code);
+  }
+  for (const [code, room] of Object.entries(activeRooms)) {
+    if (!room || room.state !== 'FINISHED' || code === 'KWT55') continue;
+    if (!finishedRoomFirstSeenAt.has(code)) finishedRoomFirstSeenAt.set(code, now);
+    const finishedFor = now - (finishedRoomFirstSeenAt.get(code) || now);
+    const anyoneConnected = Object.values(room.players).some(p => !isBotPlayerId(p.id) && p.connected);
+    if (finishedFor >= FINISHED_ROOM_MAX_AGE_MS || (!anyoneConnected && finishedFor >= FINISHED_ROOM_IDLE_CLEANUP_MS)) {
+      clearRoomBotTimers(code);
+      clearRoomSpeedTimer(code);
+      delete activeRooms[code];
+      delete roomSockets[code];
+      finishedRoomFirstSeenAt.delete(code);
+      broadcastPublicRooms();
+      broadcastPresenceUpdate();
+    }
+  }
+}
+const finishedRoomSweepTimer = setInterval(() => sweepFinishedRooms(), 60 * 1000);
+finishedRoomSweepTimer.unref?.();
 
 // Restore live rooms saved before the last deploy/restart, then keep the snapshot fresh
 restoreActiveRoomsSnapshot();

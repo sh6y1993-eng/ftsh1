@@ -2370,12 +2370,36 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     applyRematchStarted(nextRoom, initiatorName, nextRoundNumber);
   }, [applyRematchStarted, clearRematchTimer, currentUser?.displayName, currentUser?.username, myPlayer?.displayName, playerId]);
 
+  // Leaving after a finished match: tell the server we left so the lobby never resumes this room
+  const exitFinishedMatch = useCallback(() => {
+    const current = roomRef.current;
+    if (current?.code && (current.state === 'FINISHED' || current.seriesCompleted)) {
+      try {
+        const token = getWsAuthToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+          headers['x-auth-token'] = token;
+        }
+        void fetch('/api/rooms/leave', {
+          method: 'POST',
+          headers,
+          keepalive: true,
+          body: JSON.stringify({ code: current.code, playerId, username: currentUser?.username })
+        }).catch(() => undefined);
+      } catch {
+        // Leaving is best-effort; the server also cleans finished rooms on its own
+      }
+    }
+    onExit();
+  }, [onExit, playerId, currentUser?.username, getWsAuthToken]);
+
   // One-Click Rematch without changing category (WS primary + instant REST/MQTT fallback so it never hangs)
   const handleInstantRematch = () => {
     const curRound = roomRef.current.roundNumber || 1;
     const maxStages = roomRef.current.stagesCount || 50;
     if (roomRef.current.seriesCompleted || curRound >= maxStages) {
-      onExit();
+      exitFinishedMatch();
       return;
     }
     if (rematchLoading) return;
@@ -3249,10 +3273,10 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
             primaryButtonDisabled={!isSeriesCompleted && rematchLoading}
             hideReplayButton={true}
             homeButtonLabel="الرئيسية"
-            onNextLevel={isSeriesCompleted ? onExit : handleInstantRematch}
-            onReplay={isSeriesCompleted ? onExit : handleInstantRematch}
-            onExit={onExit}
-            onHome={onExit}
+            onNextLevel={isSeriesCompleted ? exitFinishedMatch : handleInstantRematch}
+            onReplay={isSeriesCompleted ? exitFinishedMatch : handleInstantRematch}
+            onExit={exitFinishedMatch}
+            onHome={exitFinishedMatch}
           />
         );
       })()}
