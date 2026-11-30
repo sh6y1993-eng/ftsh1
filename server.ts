@@ -60,7 +60,9 @@ import {
   verifyAdminSessionToken,
   extractAdminTokenFromRequest,
   getAuthSecretSource,
-  initializeServerSecurity
+  initializeServerSecurity,
+  setLockedAccountUsernames,
+  isLockedAccountUsername
 } from './src/engine/serverSecurity.ts';
 import {
   checkTextModeration,
@@ -531,7 +533,7 @@ function checkAndRecordRequestId(user: UserRecord, requestId?: string): boolean 
 }
 
 function syncLeaderboard(state: DatabaseState) {
-  const entries = Object.values(state.users).map(u => {
+  const entries = Object.values(state.users).filter(u => !isLockedAccountUsername(u.username)).map(u => {
     const totalStars = Object.values(u.completedLevels || {}).reduce((acc, l) => acc + (l.stars || 0), 0);
     return {
       username: u.username,
@@ -544,6 +546,35 @@ function syncLeaderboard(state: DatabaseState) {
   });
   entries.sort((a, b) => b.stars - a.stars || b.xp - a.xp);
   state.leaderboard = entries;
+}
+
+const DEMO_SEED_USERNAMES = ['ahmad_kwt', 'dana_q8', 'fahad_q8', 'sara_kwt', 'jasem_q8'];
+const DEMO_DEFAULT_PASSWORD = '123456';
+
+/**
+ * Locks the built-in demo accounts on hosted/production servers while they still accept the public
+ * default password: login is refused, existing sessions stop working, and they are hidden from search,
+ * suggestions, the directory and the leaderboard. Their data is kept untouched.
+ * FATTESHHA_DEMO_LOCKDOWN=off disables it, =apply forces it on a local server.
+ */
+function applyDemoAccountLockdown(state: DatabaseState) {
+  const mode = String(process.env.FATTESHHA_DEMO_LOCKDOWN || '').trim().toLowerCase();
+  const enabled =
+    mode === 'apply' || (mode !== 'off' && (isHostedRenderOrCloudEnvironment() || process.env.NODE_ENV === 'production'));
+  if (!enabled) {
+    setLockedAccountUsernames([]);
+    return;
+  }
+  const locked: string[] = [];
+  for (const uname of DEMO_SEED_USERNAMES) {
+    const user = state.users?.[uname];
+    if (!user || user.id !== `usr_${uname}`) continue;
+    // Check against a copy so a legacy hash is never rewritten here
+    const stillDefault = verifyAndUpgradePassword({ username: user.username, passwordHash: user.passwordHash }, DEMO_DEFAULT_PASSWORD).valid;
+    if (stillDefault) locked.push(uname);
+  }
+  setLockedAccountUsernames(locked);
+  console.log(`[DEMO LOCKDOWN] ${locked.length} demo account(s) locked (default password still active)`);
 }
 
 function ensureSeedUsers(state: DatabaseState) {
@@ -650,9 +681,13 @@ function ensureSeedUsers(state: DatabaseState) {
   }
   const deletedSet = new Set(state.deletedUsernames.map(u => normalizeUsername(u)));
 
+  // Demo accounts use a public default password: only create them on local development servers
+  const allowDemoSeeding =
+    process.env.FATTESHHA_SEED_DEMO_USERS === '1' ||
+    (!isHostedRenderOrCloudEnvironment() && process.env.NODE_ENV !== 'production');
   Object.entries(seedAccounts).forEach(([uname, seed]) => {
     if (deletedSet.has(normalizeUsername(uname))) return;
-    if (!state.users[uname]) {
+    if (!state.users[uname] && allowDemoSeeding) {
       state.users[uname] = {
         ...seed,
         passwordHash: hashPasswordScrypt(seed.passwordHash || '123456')
@@ -917,6 +952,8 @@ const wasFirstRunBootAuthorized =
   (isExplicitLocalDevEnvironment() || hasExplicitFirstRunAuthorization());
 
 let prodDb = loadDatabase(DB_FILE);
+applyDemoAccountLockdown(prodDb);
+syncLeaderboard(prodDb);
 initializeServerSecurity({
   dataDir: DATA_DIR,
   hostReceiptDir: DATA_DIR,
@@ -1146,6 +1183,8 @@ interface ActiveRoom {
   speedLastTimeoutTriggerSeq?: number;
   speedTurnClaimLockSeq?: number;
   playerDeadlines?: Record<string, number>;
+  /** playerId -> cardId -> last use timestamp (battle cards are limited to one use per card every 2 minutes) */
+  battleCardLastUsedAt?: Record<string, Record<string, number>>;
   secretRevealedLetters?: Record<string, { row: number; col: number; label?: string; word: string }[]>;
   roundNumber: number;
   stagesCount: number;
@@ -1326,6 +1365,7 @@ const WAITING_ROOM_RECONNECT_GRACE_MS = Math.max(
 const RESTORED_PLAYING_ROOM_ABANDON_MS = 10 * 60 * 1000;
 const RESTORED_ROOM_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const DUPLICATE_CREATE_WINDOW_MS = 20 * 1000;
+const BATTLE_CARD_COOLDOWN_MS = 2 * 60 * 1000;
 const ACTIVE_ROOMS_SNAPSHOT_INTERVAL_MS = 5000;
 const waitingRoomRemovalTimers = new Map<string, NodeJS.Timeout>();
 // Server-authoritative Solo Stage sessions
@@ -1629,7 +1669,7 @@ const INTERNAL_ACCOUNT_PREFIXES = ['room_cache_', 'social_cache_', 'sec_user_'];
 
 function isInternalAccountUsername(raw?: string): boolean {
   const clean = normalizeUsername(raw);
-  return !clean || INTERNAL_ACCOUNT_PREFIXES.some(prefix => clean.startsWith(prefix));
+  return !clean || INTERNAL_ACCOUNT_PREFIXES.some(prefix => clean.startsWith(prefix)) || isLockedAccountUsername(clean);
 }
 
 function listHasUsername(list: string[] | undefined, target: string): boolean {
@@ -2293,6 +2333,10 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(404).json({ error: 'المستخدم غير موجود' });
   }
 
+  if (isLockedAccountUsername(user.username)) {
+    return res.status(403).json({ error: 'هذا الحساب موقوف. تواصل مع الدعم.', code: 'ACCOUNT_LOCKED' });
+  }
+
   const verification = verifyAndUpgradePassword(user, password);
   if (!verification.valid) {
     return res.status(401).json({ error: 'كلمة المرور غير صحيحة' });
@@ -2843,7 +2887,7 @@ app.get('/api/users', (_req, res) => {
   const usersList = Object.values(db.users)
     .filter(u => {
       const clean = normalizeUsername(u.username);
-      return clean && !PUBLIC_DIRECTORY_EXCLUDED_PREFIXES.some(prefix => clean.startsWith(prefix));
+      return clean && !PUBLIC_DIRECTORY_EXCLUDED_PREFIXES.some(prefix => clean.startsWith(prefix)) && !isLockedAccountUsername(clean);
     })
     .map(u => {
       ensureUserFields(u);
@@ -4668,7 +4712,12 @@ app.get('/api/unified-daily/leaderboard', (req, res) => {
   }
   const rawUser = (req.query.username as string) || 'ahmad_kwt';
   const nowMs = getAuthoritativeDailyNowMs(req);
-  const payload = buildUnifiedDailyPayloadForUser(db, normalizeUsername(rawUser) || 'ahmad_kwt', nowMs);
+  // Read-only view: use a throwaway streak map so arbitrary names never create stored streak records
+  const payload = buildUnifiedDailyPayloadForUser(
+    { ...db, unifiedDailyStreaks: {} },
+    normalizeUsername(rawUser) || '__anonymous_daily_viewer__',
+    nowMs
+  );
   res.json({
     success: true,
     dateKey: payload.dateKey,
@@ -7942,6 +7991,20 @@ wss.on('connection', (ws, req) => {
             }));
             break;
           }
+
+          // Each card can be used once every 2 minutes per player (server-enforced)
+          if (!room.battleCardLastUsedAt) room.battleCardLastUsedAt = {};
+          const senderCardUses = (room.battleCardLastUsedAt[verifiedPlayerId] ||= {});
+          const sinceLastUse = Date.now() - (Number(senderCardUses[cardId]) || 0);
+          if (sinceLastUse < BATTLE_CARD_COOLDOWN_MS) {
+            const remainingSeconds = Math.ceil((BATTLE_CARD_COOLDOWN_MS - sinceLastUse) / 1000);
+            ws.send(JSON.stringify({
+              type: 'BATTLE_CARD_COOLDOWN',
+              payload: { cardId, remainingSeconds, message: `يمكنك استخدام هذا الكرت بعد ${remainingSeconds} ثانية` }
+            }));
+            break;
+          }
+          senderCardUses[cardId] = Date.now();
 
           const opponents = Object.values(room.players).filter(p => p.id !== verifiedPlayerId);
 

@@ -36,6 +36,8 @@ import {
 } from '../services/supabaseClient';
 import { resolveWebSocketUrl } from '../utils/iosNative';
 
+const BATTLE_CARD_COOLDOWN_SECONDS = 120;
+
 interface OnlineGameScreenProps {
   initialRoom: OnlineRoom;
   socket: WebSocket;
@@ -171,7 +173,9 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
   const [myShieldActive, setMyShieldActive] = useState(false);
   const [oppShields, setOppShields] = useState<Record<string, boolean>>({});
   const [oppDebuffs, setOppDebuffs] = useState<Record<string, { label: string; seconds: number }>>({});
-  const [cardCooldown, setCardCooldown] = useState(0);
+  // Seconds left before each battle card can be used again (server enforces 2 minutes per card)
+  const [cardCooldowns, setCardCooldowns] = useState<Record<string, number>>({});
+  const hasCardCooldown = Object.keys(cardCooldowns).length > 0;
 
   const baseReactions = [
     'صدتها قبلك! ⚡',
@@ -1190,6 +1194,12 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
               isMine: false
             });
           }
+        } else if (type === 'BATTLE_CARD_COOLDOWN') {
+          // Server is the source of truth for the 2-minute card limit
+          if (payload?.cardId && Number(payload?.remainingSeconds) > 0) {
+            setCardCooldowns(prev => ({ ...prev, [payload.cardId]: Number(payload.remainingSeconds) }));
+          }
+          if (payload?.message) setKuwaitiMsg(`⏳ ${payload.message}`);
         } else if (type === 'ERROR') {
           if (payload?.code === 'SERIES_COMPLETED') {
             clearRematchTimer();
@@ -1375,7 +1385,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
       myFrozenSeconds <= 0 &&
       mySandstormSeconds <= 0 &&
       myBlindWordsSeconds <= 0 &&
-      cardCooldown <= 0 &&
+      !hasCardCooldown &&
       !hasOppDebuff
     ) {
       return;
@@ -1384,7 +1394,13 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
       setMyFrozenSeconds(s => Math.max(0, s - 1));
       setMySandstormSeconds(s => Math.max(0, s - 1));
       setMyBlindWordsSeconds(s => Math.max(0, s - 1));
-      setCardCooldown(s => Math.max(0, s - 1));
+      setCardCooldowns(prev => {
+        const next: Record<string, number> = {};
+        Object.entries(prev).forEach(([id, secs]) => {
+          if (secs > 1) next[id] = secs - 1;
+        });
+        return next;
+      });
       setOppDebuffs(prev => {
         const next: Record<string, { label: string; seconds: number }> = {};
         Object.entries(prev).forEach(([pid, val]) => {
@@ -1396,7 +1412,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [myFrozenSeconds, mySandstormSeconds, myBlindWordsSeconds, cardCooldown, oppDebuffs]);
+  }, [myFrozenSeconds, mySandstormSeconds, myBlindWordsSeconds, hasCardCooldown, oppDebuffs]);
 
   // Clear flash banner after 2.6 seconds
   useEffect(() => {
@@ -2444,13 +2460,13 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     }
   };
 
-  // Trigger an Online Battle Card (free for all players; only subject to 4s cooldown)
+  // Trigger an Online Battle Card (free for all players; each card once every 2 minutes)
   const handleUseBattleCard = (cardId: BattleCardId) => {
-    if (gameFinished || cardCooldown > 0) return;
+    if (gameFinished || (cardCooldowns[cardId] || 0) > 0) return;
     const cardDef = BATTLE_CARD_ITEMS.find(c => c.id === cardId);
     if (!cardDef) return;
 
-    setCardCooldown(4);
+    setCardCooldowns(prev => ({ ...prev, [cardId]: BATTLE_CARD_COOLDOWN_SECONDS }));
 
     if (socket.readyState === WebSocket.OPEN) {
       socket.send(
@@ -2991,11 +3007,9 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
           <div className="flex items-center gap-1.5 text-xs font-black text-amber-300">
             <Shield className="w-4 h-4 text-amber-400" />
             <span>كروت التحدي الأونلاين:</span>
-            {cardCooldown > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-slate-800 text-cyan-300 font-mono text-[10px]">
-                انتظار {cardCooldown}ث
-              </span>
-            )}
+            <span className="px-2 py-0.5 rounded-full bg-slate-800 text-cyan-300 text-[10px]">
+              كل كرت مرة كل دقيقتين
+            </span>
           </div>
           <span className="sm:hidden px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 text-[10px] font-black">
             مفتوحة مجاناً ⚡
@@ -3004,7 +3018,8 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
 
         <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
           {BATTLE_CARD_ITEMS.map(card => {
-            const disabled = cardCooldown > 0;
+            const remaining = cardCooldowns[card.id] || 0;
+            const disabled = remaining > 0;
             return (
               <button
                 key={card.id}
@@ -3018,8 +3033,8 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
               >
                 <span className="text-sm">{card.icon}</span>
                 <span>{card.shortName}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
-                  مجاني
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-400/20 text-emerald-300 border border-emerald-400/40 font-mono">
+                  {disabled ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : 'مجاني'}
                 </span>
               </button>
             );
