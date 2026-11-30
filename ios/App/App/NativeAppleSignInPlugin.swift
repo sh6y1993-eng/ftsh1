@@ -131,7 +131,8 @@ public class NativeAppleSignInPlugin: CAPPlugin, CAPBridgedPlugin, ASAuthorizati
             case .unknown, .invalidResponse, .notHandled, .failed, .notInteractive:
                 call.reject("تعذر إتمام تسجيل الدخول بحساب Apple (تأكد من تفعيل Sign in with Apple في Xcode وتوقيع التطبيق بحساب المطور).", "APPLE_AUTH_FAILED_\(nsError.code)")
                 return
-            @unknown default:
+            default:
+                // Newer SDK cases (and future ones) fall through to the generic error below
                 break
             }
         }
