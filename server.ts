@@ -81,6 +81,7 @@ import {
   saveDatabaseStateWithRollback,
   resolvePersistentDataDir,
   atomicWriteJsonFile,
+  rollbackInMemoryStateToLastCommitted,
   DatabasePersistenceError
 } from './src/engine/databasePersistence.ts';
 import type {
@@ -238,6 +239,8 @@ interface DatabaseState {
   unifiedDailyAttempts?: Record<string, ServerUnifiedDailyAttemptRecord>;
   unifiedDailyStreaks?: Record<string, UnifiedDailyStreakData>;
   deletedUsernames?: string[];
+  /** Permanent record of deleted account identities (never removed, unlike deletedUsernames) */
+  deletedIdentities?: { username: string; id: string; deletedAt: string; source?: string }[];
   reports?: PlayerReport[];
   adminAuditLog?: AdminAuditLogEntry[];
 }
@@ -1804,29 +1807,38 @@ function getFriendsPayloadForUser(username: string) {
   const blockedSet = getBlockedSetForUser(clean);
   const statusRank = { IN_ROOM: 0, ONLINE: 1, IN_GAME: 2, OFFLINE: 3 } as const;
 
+  // A friend is shown only when the friendship is mutual: a new account that re-uses a deleted name has an
+  // empty list, so it never inherits the old identity's place in this player's friend list.
   const friendSummaries = Array.from(new Set(user.friends!.map(f => normalizeUsername(f))))
     .filter(fName => fName && fName !== clean && !blockedSet.has(fName))
     .map(fName => db.users[fName])
-    .filter((f): f is UserRecord => Boolean(f))
+    .filter((f): f is UserRecord => Boolean(f) && listHasUsername(f!.friends, clean))
     .map(f => buildFriendSummary(f, clean))
     .sort((a, b) => statusRank[a.onlineStatus] - statusRank[b.onlineStatus] || b.xp - a.xp);
 
-  // Drop expired / orphaned / blocked friend requests
-  user.incomingFriendRequests = pruneFriendRequestList(user.incomingFriendRequests).filter(
-    r => !blockedSet.has(normalizeUsername(r.username)) && !listHasUsername(user.friends, r.username)
+  // Drop expired / orphaned / blocked friend requests FOR DISPLAY ONLY: reading the list never rewrites the
+  // player's record. A request is shown only if the other account existed when it was sent, so a request
+  // made by a deleted identity never shows up as coming from a new account that re-uses its name.
+  const requestStillValid = (r: FriendRequestEntry) => {
+    const other = db.users[normalizeUsername(r.username)];
+    const otherCreated = other?.createdAt ? new Date(other.createdAt).getTime() : 0;
+    return !otherCreated || !r.createdAt || otherCreated <= Number(r.createdAt);
+  };
+  const visibleIncoming = pruneFriendRequestList(user.incomingFriendRequests).filter(
+    r => !blockedSet.has(normalizeUsername(r.username)) && !listHasUsername(user.friends, r.username) && requestStillValid(r)
   );
-  user.outgoingFriendRequests = pruneFriendRequestList(user.outgoingFriendRequests).filter(
-    r => !blockedSet.has(normalizeUsername(r.username)) && !listHasUsername(user.friends, r.username)
+  const visibleOutgoing = pruneFriendRequestList(user.outgoingFriendRequests).filter(
+    r => !blockedSet.has(normalizeUsername(r.username)) && !listHasUsername(user.friends, r.username) && requestStillValid(r)
   );
   const toRequestSummary = (entry: FriendRequestEntry) => {
     const other = db.users[normalizeUsername(entry.username)];
     return other ? { ...buildFriendSummary(other, clean), requestedAt: entry.createdAt } : null;
   };
-  const incomingRequests = user.incomingFriendRequests
+  const incomingRequests = visibleIncoming
     .map(toRequestSummary)
     .filter(Boolean)
     .sort((a, b) => (b!.requestedAt || 0) - (a!.requestedAt || 0));
-  const outgoingRequests = user.outgoingFriendRequests
+  const outgoingRequests = visibleOutgoing
     .map(toRequestSummary)
     .filter(Boolean)
     .sort((a, b) => (b!.requestedAt || 0) - (a!.requestedAt || 0));
@@ -1834,8 +1846,8 @@ function getFriendsPayloadForUser(username: string) {
   const excluded = new Set<string>([
     clean,
     ...user.friends!.map(f => normalizeUsername(f)),
-    ...user.incomingFriendRequests.map(r => normalizeUsername(r.username)),
-    ...user.outgoingFriendRequests.map(r => normalizeUsername(r.username))
+    ...visibleIncoming.map(r => normalizeUsername(r.username)),
+    ...visibleOutgoing.map(r => normalizeUsername(r.username))
   ]);
   // Legacy app builds have no "incoming requests" section: listing requesters first in
   // suggestions lets those users accept by tapping «إضافة» (crossing requests auto-accept).
@@ -3205,6 +3217,465 @@ app.post('/api/admin/login', (req, res) => {
     success: true,
     adminToken
   });
+});
+
+// =============================================================================================
+// Bulk account purge (admin only): keeps the protected account(s) and deletes every other player.
+//
+// Stages (NOT atomic across stores; each stage is checked, journaled and can be re-run safely):
+//   plan     -> read-only: what would be deleted / kept in the game server, Supabase profiles and Auth
+//   server   -> one atomic save of database.json (+ tombstones so nothing can come back)
+//   supabase -> deletes profiles rows by id AND username, re-validated against the plan
+//   auth     -> deletes auth.users only with the full id chain auth.id = profiles.id = server account id
+// Protected accounts are matched by username AND id. Any record that contains their data (rooms,
+// invites, reports, caches) is left untouched. A stage refuses to run if a protected account is
+// missing/changed or if any target's id no longer matches the plan (e.g. the name was re-registered).
+// =============================================================================================
+interface PurgeTarget { username: string; id: string }
+interface PurgePlan {
+  planId: string;
+  createdAt: string;
+  protectedAccounts: { username: string; id: string; fingerprint: string }[];
+  excludedUsernames: string[];
+  server: { delete: PurgeTarget[]; keep: { username: string; reason: string }[] };
+  supabase: {
+    available: boolean;
+    delete: { id: string; username: string; kind: string }[];
+    keep: { id: string; username: string; reason: string }[];
+  };
+  auth: { available: boolean; delete: PurgeTarget[]; manual: { id: string; reason: string }[] };
+  tombstones: string[];
+  counts: Record<string, number>;
+}
+interface PurgeState { serverDone?: string; supabaseDone?: string; authDone?: string }
+
+const PURGE_DIR = path.join(DATA_DIR, 'purge');
+const PURGE_INTERNAL_PREFIXES = ['room_cache_', 'social_cache_', 'sec_user_', 'test_iso_', 'audit_p'];
+const purgeStates = new Map<string, PurgeState>();
+
+function canonicalJson(v: any): any {
+  if (Array.isArray(v)) return v.map(canonicalJson);
+  if (v && typeof v === 'object') {
+    return Object.keys(v).sort().reduce((o: any, k) => ((o[k] = canonicalJson(v[k])), o), {});
+  }
+  return v;
+}
+function recordFingerprint(v: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalJson(v))).digest('hex');
+}
+function purgeJournal(entry: Record<string, unknown>) {
+  try {
+    if (!fs.existsSync(PURGE_DIR)) fs.mkdirSync(PURGE_DIR, { recursive: true });
+    fs.appendFileSync(path.join(PURGE_DIR, 'journal.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
+  } catch (err) {
+    console.warn('[PURGE] journal write failed:', (err as Error).message);
+  }
+}
+function loadPurgePlan(planId: string): PurgePlan | null {
+  if (!/^[0-9a-f]{64}$/.test(planId || '')) return null;
+  const file = path.join(PURGE_DIR, `plan-${planId}.json`);
+  if (!fs.existsSync(file)) return null;
+  return JSON.parse(fs.readFileSync(file, 'utf-8')) as PurgePlan;
+}
+function loadPurgeState(planId: string): PurgeState {
+  if (purgeStates.has(planId)) return purgeStates.get(planId)!;
+  const file = path.join(PURGE_DIR, `state-${planId}.json`);
+  const st: PurgeState = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) : {};
+  purgeStates.set(planId, st);
+  return st;
+}
+function savePurgeState(planId: string, st: PurgeState) {
+  purgeStates.set(planId, st);
+  atomicWriteJsonFile(path.join(PURGE_DIR, `state-${planId}.json`), st);
+}
+function supabaseServiceHeaders(extra?: Record<string, string>) {
+  const headers = buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY, extra);
+  // The Auth admin API needs the service key as bearer token too
+  if (!headers.Authorization && SERVER_SUPABASE_SERVICE_KEY) headers.Authorization = `Bearer ${SERVER_SUPABASE_SERVICE_KEY}`;
+  return headers;
+}
+async function fetchAllProfilesRows(): Promise<any[] | null> {
+  if (!SERVER_SUPABASE_URL || !SERVER_SUPABASE_SERVICE_KEY) return null;
+  const rows: any[] = [];
+  for (let offset = 0; offset < 100000; offset += 1000) {
+    const res = await fetch(`${SERVER_SUPABASE_URL}/rest/v1/profiles?select=*&order=username.asc&limit=1000&offset=${offset}`, {
+      headers: buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY)
+    });
+    if (!res.ok) return null;
+    const page = (await res.json()) as any[];
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  return rows;
+}
+async function fetchAllAuthUsers(): Promise<{ id: string }[] | null> {
+  if (!SERVER_SUPABASE_URL || !SERVER_SUPABASE_SERVICE_KEY) return null;
+  const users: { id: string }[] = [];
+  for (let page = 1; page < 1000; page++) {
+    const res = await fetch(`${SERVER_SUPABASE_URL}/auth/v1/admin/users?page=${page}&per_page=1000`, { headers: supabaseServiceHeaders() });
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const list = Array.isArray(body?.users) ? body.users : [];
+    users.push(...list.map((u: any) => ({ id: String(u.id) })));
+    if (list.length < 1000) break;
+  }
+  return users;
+}
+function rowMentions(row: unknown, needles: string[]): boolean {
+  const text = JSON.stringify(row || {}).toLowerCase();
+  return needles.some(n => n && text.includes(n.toLowerCase()));
+}
+
+async function buildPurgePlan(
+  protectedInput: PurgeTarget[],
+  excludedInput: string[]
+): Promise<{ plan?: PurgePlan; error?: string }> {
+  const protectedAccounts: PurgePlan['protectedAccounts'] = [];
+  for (const p of protectedInput) {
+    const clean = normalizeUsername(p.username);
+    const u = prodDb.users[clean];
+    if (!u || u.id !== p.id) {
+      return { error: `الحساب المحمي ${clean} غير موجود على الخادم بالمعرّف ${p.id}، تم إيقاف العملية` };
+    }
+    if (isTombstonedUsername(clean, prodDb)) return { error: `الحساب المحمي ${clean} عليه علامة حذف، تم إيقاف العملية` };
+    protectedAccounts.push({ username: clean, id: u.id, fingerprint: recordFingerprint(u) });
+  }
+  const protectedNames = new Set(protectedAccounts.map(p => p.username));
+  const protectedIds = new Set(protectedAccounts.map(p => p.id));
+  const needles = [...protectedNames, ...protectedIds];
+  const excluded = new Set(excludedInput.map(e => normalizeUsername(e)).filter(Boolean));
+
+  // ---- game server
+  const serverDelete: PurgeTarget[] = [];
+  const serverKeep: { username: string; reason: string }[] = [];
+  for (const [name, u] of Object.entries(prodDb.users)) {
+    if (protectedNames.has(name)) serverKeep.push({ username: name, reason: 'protected' });
+    else if (excluded.has(name)) serverKeep.push({ username: name, reason: 'excluded_for_review' });
+    else if (PURGE_INTERNAL_PREFIXES.some(pre => name.startsWith(pre))) serverKeep.push({ username: name, reason: 'internal' });
+    else serverDelete.push({ username: name, id: u.id || `usr_${name}` });
+  }
+  const serverDeleteIds = new Set(serverDelete.map(t => t.id));
+
+  // ---- Supabase profiles
+  const rows = await fetchAllProfilesRows();
+  const sbDelete: PurgePlan['supabase']['delete'] = [];
+  const sbKeep: PurgePlan['supabase']['keep'] = [];
+  for (const row of rows || []) {
+    const id = String(row?.id ?? '');
+    const username = normalizeUsername(String(row?.username ?? ''));
+    const kind = username.startsWith('room_cache_') ? 'room_cache' : username.startsWith('social_cache_') ? 'social_cache' : 'player';
+    if (!username) sbKeep.push({ id, username, reason: 'no_username' });
+    else if (protectedNames.has(username) || protectedIds.has(id)) sbKeep.push({ id, username, reason: 'protected' });
+    else if (rowMentions(row, needles)) sbKeep.push({ id, username, reason: 'contains_protected_data' });
+    else if (excluded.has(username)) sbKeep.push({ id, username, reason: 'excluded_for_review' });
+    else if (username === 'room_cache_kwt55') sbKeep.push({ id, username, reason: 'builtin_room' });
+    else sbDelete.push({ id, username, kind });
+  }
+  const sbDeletePlayerIds = new Set(sbDelete.filter(r => r.kind === 'player').map(r => r.id));
+
+  // ---- Supabase Auth: only the full id chain auth.id = profiles.id = server account id
+  const authUsers = await fetchAllAuthUsers();
+  const authDelete: PurgeTarget[] = [];
+  const authManual: PurgePlan['auth']['manual'] = [];
+  for (const au of authUsers || []) {
+    const serverMatch = serverDelete.find(t => t.id === au.id);
+    if (protectedIds.has(au.id)) authManual.push({ id: au.id, reason: 'protected' });
+    else if (serverMatch && sbDeletePlayerIds.has(au.id)) authDelete.push({ username: serverMatch.username, id: au.id });
+    else if (!(rows || []).some(r => String(r?.id) === au.id)) authManual.push({ id: au.id, reason: 'no_linked_profile' });
+    else if (!serverDeleteIds.has(au.id)) authManual.push({ id: au.id, reason: 'not_linked_to_server_account_being_deleted' });
+    else authManual.push({ id: au.id, reason: 'linked_profile_kept' });
+  }
+
+  const tombstones = Array.from(
+    new Set([...serverDelete.map(t => t.username), ...sbDelete.filter(r => r.kind === 'player').map(r => r.username)])
+  ).filter(n => !protectedNames.has(n) && !excluded.has(n));
+
+  const body = {
+    createdAt: new Date().toISOString(),
+    protectedAccounts,
+    excludedUsernames: Array.from(excluded),
+    server: { delete: serverDelete, keep: serverKeep },
+    supabase: { available: rows !== null, delete: sbDelete, keep: sbKeep },
+    auth: { available: authUsers !== null, delete: authDelete, manual: authManual },
+    tombstones,
+    counts: {
+      serverUsers: Object.keys(prodDb.users).length,
+      serverDelete: serverDelete.length,
+      serverKeep: serverKeep.length,
+      supabaseRows: rows ? rows.length : -1,
+      supabaseDelete: sbDelete.length,
+      supabaseKeep: sbKeep.length,
+      authUsers: authUsers ? authUsers.length : -1,
+      authDelete: authDelete.length,
+      authManual: authManual.length,
+      tombstones: tombstones.length
+    }
+  };
+  const planId = crypto.createHash('sha256').update(JSON.stringify(canonicalJson(body))).digest('hex');
+  const plan: PurgePlan = { planId, ...body };
+  if (!fs.existsSync(PURGE_DIR)) fs.mkdirSync(PURGE_DIR, { recursive: true });
+  atomicWriteJsonFile(path.join(PURGE_DIR, `plan-${planId}.json`), plan);
+  purgeJournal({ stage: 'plan', planId, counts: plan.counts });
+  return { plan };
+}
+
+function verifyProtectedUnchanged(plan: PurgePlan): string | null {
+  for (const p of plan.protectedAccounts) {
+    const u = prodDb.users[p.username];
+    if (!u || u.id !== p.id) return `الحساب المحمي ${p.username} لم يعد مطابقاً للخطة`;
+    if (isTombstonedUsername(p.username, prodDb)) return `الحساب المحمي ${p.username} عليه علامة حذف`;
+  }
+  return null;
+}
+
+function executePurgeServerStage(plan: PurgePlan): { ok: boolean; error?: string; deleted?: number; skipped?: number } {
+  const protErr = verifyProtectedUnchanged(plan);
+  if (protErr) return { ok: false, error: protErr };
+  const protectedNames = new Set(plan.protectedAccounts.map(p => p.username));
+  const keepNames = new Set([...protectedNames, ...plan.excludedUsernames]);
+  const before = new Map(plan.protectedAccounts.map(p => [p.username, recordFingerprint(prodDb.users[p.username])]));
+
+  // 1) validate every target first (nothing is changed if any id no longer matches)
+  const toDelete: PurgeTarget[] = [];
+  let skipped = 0;
+  for (const t of plan.server.delete) {
+    if (keepNames.has(t.username)) return { ok: false, error: `الهدف ${t.username} أصبح ضمن الحسابات المحفوظة` };
+    const u = prodDb.users[t.username];
+    if (!u) {
+      skipped++;
+      continue;
+    }
+    if ((u.id || `usr_${t.username}`) !== t.id) {
+      return { ok: false, error: `معرّف ${t.username} تغيّر منذ إعداد الخطة (ربما أعيد تسجيل الاسم)، تم إيقاف المرحلة` };
+    }
+    toDelete.push(t);
+  }
+  const targetNames = new Set(toDelete.map(t => t.username));
+  const allTombstones = new Set([...targetNames, ...plan.tombstones.filter(n => !keepNames.has(n))]);
+  const involvesKept = (names: unknown[]) => names.some(n => keepNames.has(normalizeUsername(String(n || ''))));
+
+  // 2) apply in memory, then one atomic save
+  if (!Array.isArray(prodDb.deletedUsernames)) prodDb.deletedUsernames = [];
+  if (!Array.isArray(prodDb.deletedIdentities)) prodDb.deletedIdentities = [];
+  const nowIso = new Date().toISOString();
+  for (const name of allTombstones) {
+    if (!prodDb.deletedUsernames.some(u => normalizeUsername(u) === name)) prodDb.deletedUsernames.push(name);
+  }
+  for (const t of toDelete) {
+    prodDb.deletedIdentities.push({ username: t.username, id: t.id, deletedAt: nowIso, source: 'purge' });
+    delete prodDb.users[t.username];
+    if (prodDb.unifiedDailyStreaks) delete prodDb.unifiedDailyStreaks[t.username];
+    reportRateLimitMap.delete(t.username);
+  }
+  if (prodDb.unifiedDailyAttempts) {
+    for (const [key, att] of Object.entries(prodDb.unifiedDailyAttempts)) {
+      if (targetNames.has(normalizeUsername(att?.username))) delete prodDb.unifiedDailyAttempts[key];
+    }
+  }
+  if (Array.isArray(prodDb.reports)) {
+    prodDb.reports = prodDb.reports.map(r => {
+      if (involvesKept([r.reporterUsername, r.targetUsername])) return r; // records with protected data stay untouched
+      const rep = targetNames.has(normalizeUsername(r.reporterUsername));
+      const tgt = targetNames.has(normalizeUsername(r.targetUsername));
+      if (!rep && !tgt) return r;
+      return {
+        ...r,
+        reporterUsername: rep ? 'deleted_user' : r.reporterUsername,
+        targetUsername: tgt ? 'deleted_user' : r.targetUsername,
+        targetDisplayName: tgt ? 'حساب محذوف' : r.targetDisplayName
+      };
+    });
+  }
+  const protectedAfter = () => plan.protectedAccounts.every(p => recordFingerprint(prodDb.users[p.username]) === before.get(p.username));
+  if (!protectedAfter()) {
+    rollbackInMemoryStateToLastCommitted(prodDb);
+    return { ok: false, error: 'تغيّرت بيانات حساب محمي أثناء التحضير، تم التراجع دون حفظ' };
+  }
+  const saved = saveDatabaseStateWithRollback(DB_FILE, prodDb, { onBeforeSave: s => syncLeaderboard(s as DatabaseState) });
+  if (!saved) return { ok: false, error: 'تعذر حفظ قاعدة البيانات، لم يتغير شيء' };
+
+  // 3) temporary in-memory data (rooms, invites, sessions, sockets) — rooms/invites with a kept player stay as they are
+  for (const [sid, s] of Object.entries(activeStageSessions)) {
+    if (targetNames.has(normalizeUsername(s?.username))) delete activeStageSessions[sid];
+  }
+  for (const [code, room] of Object.entries(activeRooms)) {
+    if (!room || code === 'KWT55') continue;
+    const names = Object.values(room.players || {}).map(p => p.username);
+    if (involvesKept(names)) continue;
+    const pids = Object.keys(room.players || {}).filter(pid => targetNames.has(normalizeUsername(room.players[pid]?.username)));
+    pids.forEach(pid => {
+      delete room.players[pid];
+      roomSockets[code]?.delete(pid);
+    });
+    const humans = Object.values(room.players || {}).filter(p => !isBotPlayerId(p.id));
+    if (pids.length && humans.length === 0) {
+      clearRoomBotTimers(code);
+      clearRoomSpeedTimer(code);
+      delete activeRooms[code];
+      delete roomSockets[code];
+    }
+  }
+  for (const recipient of Object.keys(pendingRoomInvites)) {
+    pendingRoomInvites[recipient] = (pendingRoomInvites[recipient] || []).filter(inv => {
+      if (involvesKept([recipient, inv.fromUsername])) return true;
+      return !targetNames.has(normalizeUsername(recipient)) && !targetNames.has(normalizeUsername(inv.fromUsername));
+    });
+    if (targetNames.has(recipient) && !keepNames.has(recipient)) delete pendingRoomInvites[recipient];
+  }
+  for (const name of targetNames) {
+    userPresenceSockets.get(name)?.forEach(s => {
+      try {
+        s.close();
+      } catch {
+        // ignore
+      }
+    });
+    userPresenceSockets.delete(name);
+  }
+  persistActiveRoomsSnapshot(true);
+  broadcastPublicRooms();
+  broadcastPresenceUpdate();
+
+  if (!protectedAfter()) {
+    purgeJournal({ stage: 'server', planId: plan.planId, warning: 'protected fingerprint changed after save' });
+    return { ok: false, error: 'تحذير: بصمة حساب محمي تغيّرت بعد الحفظ، راجع السجل' };
+  }
+  purgeJournal({ stage: 'server', planId: plan.planId, deleted: toDelete.map(t => t.username), skipped, tombstones: allTombstones.size });
+  return { ok: true, deleted: toDelete.length, skipped };
+}
+
+async function executePurgeSupabaseStage(plan: PurgePlan): Promise<{ ok: boolean; error?: string; deleted?: number; skipped?: number; failed?: string[] }> {
+  if (!SERVER_SUPABASE_URL || !SERVER_SUPABASE_SERVICE_KEY) return { ok: false, error: 'مفتاح خدمة Supabase غير مضبوط' };
+  const protErr = verifyProtectedUnchanged(plan);
+  if (protErr) return { ok: false, error: protErr };
+  const rows = await fetchAllProfilesRows();
+  if (!rows) return { ok: false, error: 'تعذر قراءة profiles من Supabase' };
+  const protectedNames = plan.protectedAccounts.map(p => p.username);
+  const needles = [...protectedNames, ...plan.protectedAccounts.map(p => p.id)];
+  const protectedRowsBefore = rows.filter(r => protectedNames.includes(normalizeUsername(r?.username))).map(r => recordFingerprint(r));
+  // validate every planned row against the current data first
+  const work: { id: string; username: string }[] = [];
+  let skipped = 0;
+  for (const t of plan.supabase.delete) {
+    const row = rows.find(r => String(r?.id) === t.id && normalizeUsername(String(r?.username)) === t.username);
+    if (!row) {
+      skipped++;
+      continue;
+    }
+    if (rowMentions(row, needles)) return { ok: false, error: `الصف ${t.username} أصبح يحتوي بيانات حساب محمي، تم إيقاف المرحلة` };
+    work.push(t);
+  }
+  const failed: string[] = [];
+  let deleted = 0;
+  for (const t of work) {
+    try {
+      const res = await fetch(
+        `${SERVER_SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(t.id)}&username=eq.${encodeURIComponent(t.username)}`,
+        { method: 'DELETE', headers: buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY, { Prefer: 'return=minimal' }) }
+      );
+      if (res.ok) deleted++;
+      else failed.push(t.username);
+      purgeJournal({ stage: 'supabase', planId: plan.planId, username: t.username, id: t.id, ok: res.ok, status: res.status });
+    } catch {
+      failed.push(t.username);
+      purgeJournal({ stage: 'supabase', planId: plan.planId, username: t.username, id: t.id, ok: false });
+    }
+  }
+  const after = await fetchAllProfilesRows();
+  const protectedRowsAfter = (after || []).filter(r => protectedNames.includes(normalizeUsername(r?.username))).map(r => recordFingerprint(r));
+  if (!after || JSON.stringify(protectedRowsBefore) !== JSON.stringify(protectedRowsAfter)) {
+    return { ok: false, error: 'تعذر التأكد من سلامة صف الحساب المحمي في Supabase بعد الحذف', deleted, skipped, failed };
+  }
+  return { ok: failed.length === 0, deleted, skipped, failed, ...(failed.length ? { error: 'بعض الصفوف لم تُحذف، يمكن إعادة تشغيل المرحلة' } : {}) };
+}
+
+async function executePurgeAuthStage(plan: PurgePlan): Promise<{ ok: boolean; error?: string; deleted?: number; skipped?: number; failed?: string[] }> {
+  if (!SERVER_SUPABASE_URL || !SERVER_SUPABASE_SERVICE_KEY) return { ok: false, error: 'مفتاح خدمة Supabase غير مضبوط' };
+  const protErr = verifyProtectedUnchanged(plan);
+  if (protErr) return { ok: false, error: protErr };
+  const protectedIds = new Set(plan.protectedAccounts.map(p => p.id));
+  const rows = (await fetchAllProfilesRows()) || [];
+  const failed: string[] = [];
+  let deleted = 0;
+  let skipped = 0;
+  for (const t of plan.auth.delete) {
+    // re-check the chain: never protected, server identity deleted with this exact id, linked profile gone
+    const identityDeleted = (prodDb.deletedIdentities || []).some(d => d.id === t.id && normalizeUsername(d.username) === t.username);
+    const profileStillThere = rows.some(r => String(r?.id) === t.id);
+    if (protectedIds.has(t.id) || !identityDeleted || profileStillThere || prodDb.users[t.username]?.id === t.id) {
+      skipped++;
+      purgeJournal({ stage: 'auth', planId: plan.planId, id: t.id, skipped: true, reason: 'chain_not_satisfied' });
+      continue;
+    }
+    try {
+      const res = await fetch(`${SERVER_SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(t.id)}`, {
+        method: 'DELETE',
+        headers: supabaseServiceHeaders()
+      });
+      if (res.ok || res.status === 404) deleted++;
+      else failed.push(t.id);
+      purgeJournal({ stage: 'auth', planId: plan.planId, id: t.id, ok: res.ok, status: res.status });
+    } catch {
+      failed.push(t.id);
+    }
+  }
+  return { ok: failed.length === 0, deleted, skipped, failed };
+}
+
+function requireAdmin(req: express.Request, res: express.Response): boolean {
+  const adminSession = verifyAdminSessionToken(extractAdminTokenFromRequest(req));
+  if (!adminSession) {
+    res.status(401).json({ success: false, error: 'غير مصرح: يلزم تسجيل دخول المشرف' });
+    return false;
+  }
+  return true;
+}
+
+app.post('/api/admin/accounts/purge/plan', async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const protectedInput: PurgeTarget[] = Array.isArray(req.body?.protected) ? req.body.protected : [];
+  const excludedInput: string[] = Array.isArray(req.body?.excluded) ? req.body.excluded : [];
+  if (protectedInput.length === 0 || protectedInput.some(p => !p?.username || !p?.id)) {
+    return res.status(400).json({ success: false, error: 'يجب تحديد الحسابات المحمية باسم المستخدم والمعرّف معاً' });
+  }
+  const { plan, error } = await buildPurgePlan(protectedInput, excludedInput);
+  if (!plan) return res.status(409).json({ success: false, error });
+  res.json({ success: true, plan });
+});
+
+app.post('/api/admin/accounts/purge/execute', async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const { planId, stage, confirm } = req.body || {};
+  const plan = loadPurgePlan(String(planId || ''));
+  if (!plan) return res.status(404).json({ success: false, error: 'الخطة غير موجودة، أعد إنشاء المعاينة' });
+  const st = loadPurgeState(plan.planId);
+  const lockKey = 'admin_account_purge';
+  if (!acquireAtomicLock(lockKey)) return res.status(409).json({ success: false, error: 'عملية حذف أخرى قيد التنفيذ' });
+  try {
+    if (stage === 'server') {
+      if (confirm !== 'PURGE-SERVER') return res.status(400).json({ success: false, error: 'التأكيد المطلوب: PURGE-SERVER' });
+      const r = executePurgeServerStage(plan);
+      if (r.ok) savePurgeState(plan.planId, { ...st, serverDone: new Date().toISOString() });
+      return res.status(r.ok ? 200 : 409).json({ success: r.ok, stage, ...r });
+    }
+    if (stage === 'supabase') {
+      if (confirm !== 'PURGE-SUPABASE') return res.status(400).json({ success: false, error: 'التأكيد المطلوب: PURGE-SUPABASE' });
+      if (!st.serverDone) return res.status(409).json({ success: false, error: 'نفّذ مرحلة الخادم أولاً' });
+      const r = await executePurgeSupabaseStage(plan);
+      if (r.ok) savePurgeState(plan.planId, { ...st, supabaseDone: new Date().toISOString() });
+      return res.status(r.ok ? 200 : 409).json({ success: r.ok, stage, ...r });
+    }
+    if (stage === 'auth') {
+      if (confirm !== 'PURGE-AUTH-IRREVERSIBLE') return res.status(400).json({ success: false, error: 'التأكيد المطلوب: PURGE-AUTH-IRREVERSIBLE' });
+      if (!st.supabaseDone) return res.status(409).json({ success: false, error: 'نفّذ مرحلة Supabase أولاً' });
+      const r = await executePurgeAuthStage(plan);
+      if (r.ok) savePurgeState(plan.planId, { ...st, authDone: new Date().toISOString() });
+      return res.status(r.ok ? 200 : 409).json({ success: r.ok, stage, ...r });
+    }
+    return res.status(400).json({ success: false, error: 'المرحلة يجب أن تكون server أو supabase أو auth' });
+  } finally {
+    releaseAtomicLock(lockKey);
+  }
 });
 
 app.get('/api/admin/reports', (req, res) => {

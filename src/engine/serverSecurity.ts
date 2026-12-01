@@ -490,6 +490,9 @@ export function setTokenAccountResolver(resolver: ((username: string) => string 
 export function inspectAuthToken(rawToken?: string | null): { state: AuthTokenState; payload: VerifiedTokenPayload | null } {
   const payload = verifyAuthTokenSignature(rawToken);
   if (!payload) return { state: 'invalid', payload: null };
+  // Every session must carry the account id it was issued for. A signed token without one (only possible
+  // from very old builds) could otherwise reach a NEW account that re-uses the same name: refuse it.
+  if (!payload.userId || typeof payload.userId !== 'string') return { state: 'invalid', payload: null };
   if (tokenAccountResolver) {
     const currentId = tokenAccountResolver(payload.username);
     if (!currentId) return { state: 'account_missing', payload };
