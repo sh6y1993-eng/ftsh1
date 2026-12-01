@@ -12,6 +12,9 @@ public class AppViewController: CAPBridgeViewController {
         if bridge?.plugin(withName: "NativeAppleSignIn") == nil {
             bridge?.registerPluginInstance(NativeAppleSignInPlugin())
         }
+        if bridge?.plugin(withName: "NativeStoreKit") == nil {
+            bridge?.registerPluginInstance(NativeStoreKitPlugin())
+        }
     }
 }
 

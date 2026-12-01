@@ -84,6 +84,14 @@ import {
   rollbackInMemoryStateToLastCommitted,
   DatabasePersistenceError
 } from './src/engine/databasePersistence.ts';
+import { IAP_PRODUCTS, iapGrantFor } from './src/engine/iapProducts.ts';
+import {
+  initAppleIapVerifier,
+  appleIapVerifierStatus,
+  verifySignedTransaction,
+  verifySignedNotification,
+  type DecodedIapTransaction
+} from './src/engine/appleIapVerifier.ts';
 import type {
   HintType,
   OnlineDifficulty,
@@ -184,6 +192,8 @@ interface UserRecord {
   claimedSeasonTiers?: number[];
   starterPackPurchased?: boolean;
   granted20kFreeCoins?: boolean;
+  /** Stable UUID passed to StoreKit as appAccountToken so purchases are bound to this account */
+  iapAccountToken?: string;
   /** Apple `sub` of the Apple ID linked to this account (Sign in with Apple) */
   appleSub?: string;
   /** Set when a legacy cloud-only account was imported from the Supabase mirror */
@@ -239,6 +249,9 @@ interface DatabaseState {
   unifiedDailyAttempts?: Record<string, ServerUnifiedDailyAttemptRecord>;
   unifiedDailyStreaks?: Record<string, UnifiedDailyStreakData>;
   deletedUsernames?: string[];
+  iapTransactions?: Record<string, any>;
+  coinLedger?: any[];
+  iapNotifications?: string[];
   /** Permanent record of deleted account identities (never removed, unlike deletedUsernames) */
   deletedIdentities?: { username: string; id: string; deletedAt: string; source?: string }[];
   reports?: PlayerReport[];
@@ -451,6 +464,9 @@ function ensureUserDailyChallenges(user: UserRecord, forceReroll = false): Serve
 }
 
 const DEFAULT_FREE_ACCOUNT_COINS = 20000;
+// Accounts created from now on start with 200 coins (approved store economy). Existing accounts keep their
+// balances: the legacy 20,000 grant only applies to old accounts that never received it (ensureUserFields).
+const NEW_ACCOUNT_STARTING_COINS = 200;
 
 function ensureUserFields(user: UserRecord): UserRecord {
   if (!user.granted20kFreeCoins) {
@@ -2263,7 +2279,8 @@ app.post('/api/auth/register', (req, res) => {
     avatar: avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
     level: 1,
     xp: 0,
-    coins: DEFAULT_FREE_ACCOUNT_COINS,
+    coins: NEW_ACCOUNT_STARTING_COINS,
+    granted20kFreeCoins: true, // new accounts never receive the legacy 20,000-coin grant
     hintsRemaining: 5,
     completedLevels: {},
     multiplayerWins: 0,
@@ -2456,7 +2473,8 @@ app.post('/api/auth/sync-account', async (req, res) => {
       avatar: avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
       level: 1,
       xp: 0,
-      coins: DEFAULT_FREE_ACCOUNT_COINS,
+      coins: NEW_ACCOUNT_STARTING_COINS,
+    granted20kFreeCoins: true, // new accounts never receive the legacy 20,000-coin grant
       hintsRemaining: 5,
       completedLevels: {},
       multiplayerWins: 0,
@@ -2692,7 +2710,8 @@ app.post('/api/auth/apple', async (req, res) => {
     avatar: '/assets/images/login_kuwaiti_mascot_1794483388654.jpg',
     level: 1,
     xp: 0,
-    coins: DEFAULT_FREE_ACCOUNT_COINS,
+    coins: NEW_ACCOUNT_STARTING_COINS,
+    granted20kFreeCoins: true, // new accounts never receive the legacy 20,000-coin grant
     hintsRemaining: 5,
     completedLevels: {},
     multiplayerWins: 0,
@@ -2961,7 +2980,8 @@ app.post('/api/auth/guest', (req, res) => {
       avatar: '/assets/images/login_kuwaiti_mascot_1794483388654.jpg',
       level: 1,
       xp: 0,
-      coins: DEFAULT_FREE_ACCOUNT_COINS,
+      coins: NEW_ACCOUNT_STARTING_COINS,
+    granted20kFreeCoins: true, // new accounts never receive the legacy 20,000-coin grant
       hintsRemaining: 5,
       completedLevels: {},
       multiplayerWins: 0,
@@ -3676,6 +3696,249 @@ app.post('/api/admin/accounts/purge/execute', async (req, res) => {
   } finally {
     releaseAtomicLock(lockKey);
   }
+});
+
+// =============================================================================================
+// Apple In-App Purchases (StoreKit 2). The server is the only place coins/hints are granted:
+//  - the app sends the signed transaction (JWS); it is verified with Apple's library and certificates
+//  - bundle id, product id, environment and appAccountToken (bound to the player account) are checked
+//  - transactionId is the idempotency key: a purchase is granted exactly once
+//  - App Store Server Notifications V2 handle refunds / refund reversals (balances may go negative)
+// Kill switch: FATTESHHA_IAP_ENABLED=1 enables purchases; anything else hides the paid store.
+// =============================================================================================
+interface IapTransactionRecord {
+  transactionId: string;
+  originalTransactionId?: string;
+  productId: string;
+  username: string;
+  userId: string;
+  environment?: string;
+  purchaseDate?: number;
+  grantedCoins: number;
+  grantedHints: number;
+  status: 'granted' | 'refunded' | 'refunded_unassigned';
+  grantedAt?: string;
+  refundedAt?: string;
+}
+interface CoinLedgerEntry {
+  at: string;
+  username: string;
+  userId: string;
+  asset: 'coins' | 'hints';
+  delta: number;
+  balanceAfter: number;
+  kind: 'iap_grant' | 'iap_refund' | 'iap_refund_reversed';
+  ref: string;
+}
+
+const IAP_ENABLED = (process.env.FATTESHHA_IAP_ENABLED || '').trim() === '1';
+const IAP_BUNDLE_ID = (process.env.APPLE_BUNDLE_ID || 'com.fatteshha.kuwaitgame').trim();
+const IAP_APP_APPLE_ID = Number(process.env.APPLE_APP_APPLE_ID) || undefined;
+let iapVerifierReady = false;
+if (IAP_ENABLED) {
+  void initAppleIapVerifier({
+    bundleId: IAP_BUNDLE_ID,
+    appAppleId: IAP_APP_APPLE_ID,
+    rootCertsDir: (process.env.APPLE_ROOT_CERTS_DIR || '').trim() || undefined,
+    cacheDir: path.join(DATA_DIR, 'apple-certs'),
+    allowXcode: (process.env.APPLE_IAP_ALLOW_XCODE || '').trim() === '1' && !isHostedRenderOrCloudEnvironment(),
+    // OCSP checks stay on in hosted/production; only a local test run may switch them off
+    onlineChecks: isHostedRenderOrCloudEnvironment() || (process.env.APPLE_IAP_ONLINE_CHECKS || '').trim() !== '0'
+  }).then(ok => {
+    iapVerifierReady = ok;
+    const st = appleIapVerifierStatus();
+    console.log(`[IAP] ${ok ? 'purchase verification ready' : 'purchases DISABLED'}${st.error ? ` (${st.error})` : ''}`);
+  });
+}
+const iapAvailable = () => IAP_ENABLED && iapVerifierReady;
+
+function iapLedger(user: UserRecord, asset: 'coins' | 'hints', delta: number, kind: CoinLedgerEntry['kind'], ref: string) {
+  if (!Array.isArray(prodDb.coinLedger)) prodDb.coinLedger = [];
+  if (!delta) return;
+  prodDb.coinLedger.push({
+    at: new Date().toISOString(),
+    username: user.username,
+    userId: user.id,
+    asset,
+    delta,
+    balanceAfter: asset === 'coins' ? Number(user.coins) || 0 : Number(user.hintsRemaining) || 0,
+    kind,
+    ref
+  });
+}
+
+function findIapOwner(tx: IapTransactionRecord): UserRecord | undefined {
+  const u = prodDb.users[normalizeUsername(tx.username)];
+  return u && u.id === tx.userId ? u : undefined;
+}
+
+function grantIapTransaction(user: UserRecord, decoded: DecodedIapTransaction): { record: IapTransactionRecord; already: boolean } {
+  if (!prodDb.iapTransactions) prodDb.iapTransactions = {};
+  const existing = prodDb.iapTransactions[decoded.transactionId];
+  if (existing) return { record: existing, already: true };
+  const grant = iapGrantFor(String(decoded.productId))!;
+  user.coins = (Number(user.coins) || 0) + grant.coins;
+  user.hintsRemaining = (Number(user.hintsRemaining) || 0) + grant.hints;
+  const record: IapTransactionRecord = {
+    transactionId: decoded.transactionId,
+    originalTransactionId: decoded.originalTransactionId ? String(decoded.originalTransactionId) : undefined,
+    productId: String(decoded.productId),
+    username: user.username,
+    userId: user.id,
+    environment: decoded.environment,
+    purchaseDate: decoded.purchaseDate,
+    grantedCoins: grant.coins,
+    grantedHints: grant.hints,
+    status: 'granted',
+    grantedAt: new Date().toISOString()
+  };
+  prodDb.iapTransactions[decoded.transactionId] = record;
+  iapLedger(user, 'coins', grant.coins, 'iap_grant', decoded.transactionId);
+  iapLedger(user, 'hints', grant.hints, 'iap_grant', decoded.transactionId);
+  return { record, already: false };
+}
+
+app.get('/api/iap/config', (req, res) => {
+  const verified = requireVerifiedRequestUser(req, res, (req.query.username as string) || undefined);
+  if (!verified) return;
+  if (db !== prodDb) return res.json({ success: true, enabled: false, reason: 'TEST_DB', products: [] });
+  const user = verified.user;
+  const products = Object.values(IAP_PRODUCTS).map(p => ({
+    productId: p.productId,
+    coins: p.coins + p.bonusCoins,
+    bonusCoins: p.bonusCoins,
+    hints: p.hints,
+    titleAr: p.titleAr
+  }));
+  if (user.username.startsWith('guest_')) {
+    return res.json({ success: true, enabled: iapAvailable(), requiresAccount: true, products });
+  }
+  if (!iapAvailable()) return res.json({ success: true, enabled: false, products });
+  if (!user.iapAccountToken) {
+    // A stable per-account UUID: StoreKit embeds it in every purchase so the server can bind it to this player
+    user.iapAccountToken = crypto.randomUUID();
+    saveDatabase(prodDb);
+  }
+  res.json({ success: true, enabled: true, products, appAccountToken: user.iapAccountToken });
+});
+
+app.post('/api/iap/verify', async (req, res) => {
+  const { username, signedTransaction } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  if (db !== prodDb) return res.status(400).json({ success: false, code: 'TEST_DB' });
+  const user = verified.user;
+  if (user.username.startsWith('guest_')) {
+    return res.status(403).json({ success: false, code: 'ACCOUNT_REQUIRED', error: 'يلزم تسجيل الدخول بحساب لإتمام الشراء' });
+  }
+  if (!iapAvailable()) return res.status(503).json({ success: false, code: 'IAP_DISABLED', error: 'المتجر غير متاح حالياً' });
+  if (typeof signedTransaction !== 'string' || signedTransaction.length < 20) {
+    return res.status(400).json({ success: false, code: 'BAD_REQUEST' });
+  }
+  let decoded: DecodedIapTransaction;
+  try {
+    decoded = await verifySignedTransaction(signedTransaction);
+  } catch {
+    return res.status(400).json({ success: false, code: 'INVALID_SIGNATURE', error: 'تعذر التحقق من عملية الشراء' });
+  }
+  if (decoded.bundleId !== IAP_BUNDLE_ID) return res.status(400).json({ success: false, code: 'WRONG_BUNDLE' });
+  if (!IAP_PRODUCTS[String(decoded.productId)]) return res.status(400).json({ success: false, code: 'UNKNOWN_PRODUCT' });
+  if (decoded.revocationDate) return res.status(409).json({ success: false, code: 'REVOKED', error: 'تم إلغاء هذه العملية من Apple' });
+  if (!user.iapAccountToken || String(decoded.appAccountToken || '').toLowerCase() !== user.iapAccountToken.toLowerCase()) {
+    return res.status(403).json({ success: false, code: 'ACCOUNT_MISMATCH', error: 'عملية الشراء لا تخص هذا الحساب' });
+  }
+  const lockKey = `iap_${decoded.transactionId}`;
+  if (!acquireAtomicLock(lockKey)) return res.status(409).json({ success: false, code: 'IN_PROGRESS' });
+  try {
+    const existing = prodDb.iapTransactions?.[decoded.transactionId];
+    if (existing && (existing.userId !== user.id || normalizeUsername(existing.username) !== user.username)) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_MISMATCH' });
+    }
+    const { record, already } = grantIapTransaction(user, decoded);
+    if (!already && !saveDatabase(prodDb)) {
+      return res.status(500).json({ success: false, code: 'SAVE_FAILED', error: 'تعذر حفظ عملية الشراء، سيعاد المحاولة تلقائياً' });
+    }
+    res.json({
+      success: true,
+      alreadyGranted: already,
+      transactionId: record.transactionId,
+      granted: { coins: record.grantedCoins, hints: record.grantedHints },
+      user: sanitizeUserForClient(user)
+    });
+  } finally {
+    releaseAtomicLock(lockKey);
+  }
+});
+
+// App Store Server Notifications V2 (URL set in App Store Connect for Production and Sandbox)
+app.post('/api/iap/notifications', async (req, res) => {
+  if (!iapAvailable()) return res.status(503).json({ success: false });
+  const signedPayload = req.body?.signedPayload;
+  if (typeof signedPayload !== 'string') return res.status(400).json({ success: false });
+  let parsed: Awaited<ReturnType<typeof verifySignedNotification>>;
+  try {
+    parsed = await verifySignedNotification(signedPayload);
+  } catch {
+    return res.status(400).json({ success: false, code: 'INVALID_SIGNATURE' });
+  }
+  const { notification, transaction } = parsed;
+  if (!Array.isArray(prodDb.iapNotifications)) prodDb.iapNotifications = [];
+  if (notification.notificationUUID && prodDb.iapNotifications.includes(notification.notificationUUID)) {
+    return res.json({ success: true, duplicate: true });
+  }
+  if (transaction && transaction.bundleId && transaction.bundleId !== IAP_BUNDLE_ID) return res.status(400).json({ success: false });
+  if (!prodDb.iapTransactions) prodDb.iapTransactions = {};
+  const type = notification.notificationType || '';
+  const tx = transaction ? prodDb.iapTransactions[transaction.transactionId] : undefined;
+
+  if ((type === 'REFUND' || type === 'REVOKE') && transaction) {
+    if (tx && tx.status === 'granted') {
+      const owner = findIapOwner(tx);
+      if (owner) {
+        // Full deduction of what was granted; the balance may become negative (spending is blocked below zero)
+        owner.coins = (Number(owner.coins) || 0) - tx.grantedCoins;
+        owner.hintsRemaining = (Number(owner.hintsRemaining) || 0) - tx.grantedHints;
+        iapLedger(owner, 'coins', -tx.grantedCoins, 'iap_refund', tx.transactionId);
+        iapLedger(owner, 'hints', -tx.grantedHints, 'iap_refund', tx.transactionId);
+      }
+      tx.status = 'refunded';
+      tx.refundedAt = new Date().toISOString();
+    } else if (!tx && IAP_PRODUCTS[String(transaction.productId)]) {
+      prodDb.iapTransactions[transaction.transactionId] = {
+        transactionId: transaction.transactionId,
+        productId: String(transaction.productId),
+        username: '',
+        userId: '',
+        environment: transaction.environment,
+        grantedCoins: 0,
+        grantedHints: 0,
+        status: 'refunded_unassigned',
+        refundedAt: new Date().toISOString()
+      };
+    }
+  } else if (type === 'REFUND_REVERSED' && tx && tx.status === 'refunded') {
+    const owner = findIapOwner(tx);
+    if (owner) {
+      owner.coins = (Number(owner.coins) || 0) + tx.grantedCoins;
+      owner.hintsRemaining = (Number(owner.hintsRemaining) || 0) + tx.grantedHints;
+      iapLedger(owner, 'coins', tx.grantedCoins, 'iap_refund_reversed', tx.transactionId);
+      iapLedger(owner, 'hints', tx.grantedHints, 'iap_refund_reversed', tx.transactionId);
+    }
+    tx.status = 'granted';
+    tx.refundedAt = undefined;
+  } else if (type === 'ONE_TIME_CHARGE' && transaction && !tx && !transaction.revocationDate && IAP_PRODUCTS[String(transaction.productId)]) {
+    // The app may have closed before it could report the purchase: grant it to the bound account
+    const owner = Object.values(prodDb.users).find(
+      u => u.iapAccountToken && String(transaction.appAccountToken || '').toLowerCase() === u.iapAccountToken.toLowerCase()
+    );
+    if (owner) grantIapTransaction(owner, transaction);
+  }
+  if (notification.notificationUUID) {
+    prodDb.iapNotifications.push(notification.notificationUUID);
+    if (prodDb.iapNotifications.length > 5000) prodDb.iapNotifications = prodDb.iapNotifications.slice(-5000);
+  }
+  if (!saveDatabase(prodDb)) return res.status(500).json({ success: false });
+  res.json({ success: true });
 });
 
 app.get('/api/admin/reports', (req, res) => {
