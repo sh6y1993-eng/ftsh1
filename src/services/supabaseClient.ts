@@ -195,6 +195,51 @@ export function clearStoredAuthToken(username?: string | null): void {
   }
 }
 
+export const ACCOUNT_NOT_FOUND_EVENT = 'fatteshha:account-not-found';
+
+/**
+ * The server answers `{ code: 'ACCOUNT_NOT_FOUND' }` when the session belongs to an account that no longer
+ * exists (deleted, or its name now belongs to a new account). Only that explicit code triggers the clean-up:
+ * network errors and other 404s (e.g. a missing room) never wipe local data.
+ */
+function notifyIfAccountNotFound(res: Response, sessionUsername: string | null): void {
+  if (res.status !== 401 && res.status !== 404) return;
+  if (typeof window === 'undefined') return;
+  res
+    .clone()
+    .json()
+    .then((body: any) => {
+      if (body?.code === 'ACCOUNT_NOT_FOUND') {
+        window.dispatchEvent(new CustomEvent(ACCOUNT_NOT_FOUND_EVENT, { detail: { username: sessionUsername } }));
+      }
+    })
+    .catch(() => undefined);
+}
+
+/** Removes every local trace of an account (profile, token, password/e-mail cache, active session). */
+export function purgeLocalAccountData(username: string): void {
+  const cleanKey = normalizeUsernameKey(username || '');
+  if (!cleanKey) return;
+  try {
+    for (const key of [LOCAL_USERS_DB_KEY, LOCAL_PASSWORDS_DB_KEY, LOCAL_EMAILS_DB_KEY, LOCAL_AUTH_TOKENS_KEY]) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const map = JSON.parse(raw);
+      if (map && typeof map === 'object' && cleanKey in map) {
+        delete map[cleanKey];
+        localStorage.setItem(key, JSON.stringify(map));
+      }
+    }
+    if (normalizeUsernameKey(localStorage.getItem('fatteshha_active_user') || '') === cleanKey) {
+      localStorage.removeItem('fatteshha_active_user');
+      localStorage.removeItem('fatteshha_active_token');
+    }
+    localStorage.removeItem(`fatteshha_reward_DAILY_${cleanKey}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 // Safe API fetch helper that attaches auth tokens and resolves iOS Capacitor API URLs without mutating window.fetch
 export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
@@ -213,7 +258,12 @@ export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
           headers.set('x-user-id', activeUser);
         }
       }
-      return globalThis.fetch(resolvedUrl, { ...init, headers });
+      const sentToken = headers.get('x-auth-token') || (headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      const sessionUsername = extractTokenUsernameClient(sentToken) || null;
+      return globalThis.fetch(resolvedUrl, { ...init, headers }).then(res => {
+        notifyIfAccountNotFound(res, sessionUsername);
+        return res;
+      });
     }
   } catch {
     // fallback to globalThis.fetch

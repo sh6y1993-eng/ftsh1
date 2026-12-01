@@ -47,7 +47,9 @@ import {
   fetchCloudProfileFromSupabase,
   mergePlayerProfiles,
   logoutCurrentAccount,
-  apiFetch
+  apiFetch,
+  purgeLocalAccountData,
+  ACCOUNT_NOT_FOUND_EVENT
 } from './services/supabaseClient';
 import {
   publishFriendsSnapshot,
@@ -157,6 +159,30 @@ export default function App() {
     }
     setCurrentScreen('AUTH');
   };
+
+  // The server says this session's account no longer exists (deleted, or its name was registered again):
+  // forget it on this device and go back to sign-in. Only the explicit ACCOUNT_NOT_FOUND code triggers this.
+  const handleAccountNotFoundRef = useRef<(username: string | null) => void>(() => undefined);
+  handleAccountNotFoundRef.current = (username: string | null) => {
+    const target = username || activeProfileRef.current?.username || null;
+    if (!target) return;
+    if (activeProfileRef.current && activeProfileRef.current.username !== target) {
+      // A different account is active on this device: only drop the stale one
+      purgeLocalAccountData(target);
+      return;
+    }
+    purgeLocalAccountData(target);
+    handleLogout();
+    setOauthError('هذا الحساب لم يعد موجوداً. يرجى تسجيل الدخول أو إنشاء حساب جديد.');
+  };
+  useEffect(() => {
+    const onAccountNotFound = (event: Event) => {
+      const detail = (event as CustomEvent<{ username?: string | null }>).detail;
+      handleAccountNotFoundRef.current(detail?.username || null);
+    };
+    window.addEventListener(ACCOUNT_NOT_FOUND_EVENT, onAccountNotFound);
+    return () => window.removeEventListener(ACCOUNT_NOT_FOUND_EVENT, onAccountNotFound);
+  }, []);
 
   // Load initial player on start & listen for verified Supabase OAuth / OTP / PKCE sessions
   useEffect(() => {

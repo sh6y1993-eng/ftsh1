@@ -246,7 +246,9 @@ try {
   await stopServer();
   const dbFile = path.join(tmp, 'database.json');
   const dbState = JSON.parse(fs.readFileSync(dbFile, 'utf-8'));
-  delete dbState.users[userOf(legacyFirst)].appleSub; // simulate an account created by the old code
+  // simulate an account created by the old code: no stored appleSub and the old id format usr_apple_<first 16 chars of sub>
+  delete dbState.users[userOf(legacyFirst)].appleSub;
+  dbState.users[userOf(legacyFirst)].id = `usr_apple_${SUB_L.slice(0, 16)}`;
   fs.writeFileSync(dbFile, JSON.stringify(dbState, null, 2));
   await startServer();
   const legacyAgain = await apple({ sub: SUB_L, email: 'changed@icloud.com' });

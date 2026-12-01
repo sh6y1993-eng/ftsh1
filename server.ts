@@ -62,7 +62,10 @@ import {
   getAuthSecretSource,
   initializeServerSecurity,
   setLockedAccountUsernames,
-  isLockedAccountUsername
+  isLockedAccountUsername,
+  setTokenAccountResolver,
+  inspectAuthToken,
+  ACCOUNT_NOT_FOUND_CODE
 } from './src/engine/serverSecurity.ts';
 import {
   checkTextModeration,
@@ -924,6 +927,21 @@ const wasFirstRunBootAuthorized =
 let prodDb = loadDatabase(DB_FILE);
 applyDemoAccountLockdown(prodDb);
 syncLeaderboard(prodDb);
+
+// Bind sessions to the CURRENT account id of a username (see inspectAuthToken in serverSecurity.ts)
+setTokenAccountResolver(username => {
+  const clean = normalizeUsername(username);
+  const user = db.users[clean] || (db !== testDb ? undefined : prodDb.users[clean]) || testDb.users[clean];
+  return user ? user.id || `usr_${clean}` : null;
+});
+
+function newAccountId(base: string): string {
+  return `usr_${String(base).replace(/[^a-zA-Z0-9_.]/g, '')}_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function isTombstonedUsername(clean: string, state: DatabaseState = db): boolean {
+  return (state.deletedUsernames || []).some(u => normalizeUsername(u) === clean);
+}
 initializeServerSecurity({
   dataDir: DATA_DIR,
   hostReceiptDir: DATA_DIR,
@@ -2140,7 +2158,7 @@ function requireVerifiedRequestUser(
     user = testDb.users[cleanUser];
   }
   if (!user) {
-    res.status(404).json({ success: false, error: 'الحساب غير موجود على الخادم' });
+    res.status(404).json({ success: false, code: ACCOUNT_NOT_FOUND_CODE, error: 'الحساب غير موجود على الخادم' });
     return null;
   }
   ensureUserFields(user);
@@ -2349,7 +2367,21 @@ app.post('/api/auth/sync-account', async (req, res) => {
   }
 
   const rawToken = extractTokenFromRequest(req);
-  const verifiedToken = verifyAuthToken(rawToken);
+  const tokenInspection = inspectAuthToken(rawToken);
+  const verifiedToken = tokenInspection.state === 'valid' ? tokenInspection.payload : null;
+
+  // A device still holding the session of a deleted account (or of a name that now belongs to a new
+  // account) must never re-create or take over that account through automatic sync.
+  if (
+    (tokenInspection.state === 'account_missing' || tokenInspection.state === 'account_replaced') &&
+    tokenInspection.payload?.username === cleanUser
+  ) {
+    return res.status(401).json({
+      success: false,
+      code: ACCOUNT_NOT_FOUND_CODE,
+      error: 'هذا الحساب لم يعد موجوداً. يرجى تسجيل الدخول أو إنشاء حساب جديد.'
+    });
+  }
 
   // If caller provided a token belonging to a DIFFERENT user, block account impersonation immediately!
   if (verifiedToken && verifiedToken.username !== cleanUser) {
@@ -2385,8 +2417,14 @@ app.post('/api/auth/sync-account', async (req, res) => {
     if (!userModCheck.allowed) {
       return res.status(400).json({ error: userModCheck.reason });
     }
-    if (Array.isArray(db.deletedUsernames)) {
-      db.deletedUsernames = db.deletedUsernames.filter(u => normalizeUsername(u) !== cleanUser);
+    // A deleted account is never re-created by automatic sync from an old device. Re-using the name is
+    // only possible through an explicit registration (/api/auth/register), which creates a new account id.
+    if (isTombstonedUsername(cleanUser)) {
+      return res.status(401).json({
+        success: false,
+        code: ACCOUNT_NOT_FOUND_CODE,
+        error: 'هذا الحساب لم يعد موجوداً. يرجى تسجيل الدخول أو إنشاء حساب جديد.'
+      });
     }
 
     // Brand-new account registration via sync
@@ -2398,7 +2436,8 @@ app.post('/api/auth/sync-account', async (req, res) => {
         : hashPasswordScrypt(`auto_${cleanUser}_${Date.now()}`);
 
     db.users[cleanUser] = {
-      id: id || `usr_${cleanUser}_${Date.now()}`,
+      // Always a new server-generated id: a device must never be able to re-use a (deleted) account id
+      id: newAccountId(cleanUser),
       username: cleanUser,
       displayName: (displayName || cleanUser).trim(),
       passwordHash: initialPw,
@@ -2630,7 +2669,9 @@ app.post('/api/auth/apple', async (req, res) => {
     'لاعب Apple';
 
   const newUser: UserRecord = {
-    id: expectedAppleId,
+    // New Apple accounts get a unique id (the account is found again through appleSub), so a re-created
+    // account never inherits sessions issued to a deleted one.
+    id: newAccountId(`apple_${resolvedSub.slice(0, 16)}`),
     username: cleanUser,
     displayName: resolvedDisplayName,
     ...(resolvedEmail ? { email: resolvedEmail } : {}),
@@ -2888,7 +2929,10 @@ app.post('/api/auth/guest', (req, res) => {
   const rawToken = extractTokenFromRequest(req);
   const verifiedToken = verifyAuthToken(rawToken);
 
-  if (db.users[username]) {
+  if (isTombstonedUsername(normalizeUsername(username))) {
+    // A deleted guest account is never revived by the device that still remembers its guest id
+    username = `guest_${Date.now().toString(36)}_${Math.floor(100 + Math.random() * 900)}`;
+  } else if (db.users[username]) {
     // If guest account already exists, only allow resuming if caller has its valid token; otherwise allocate a fresh guest ID
     if (!verifiedToken || verifiedToken.username !== username) {
       username = `guest_${Date.now().toString(36)}_${Math.floor(100 + Math.random() * 900)}`;
