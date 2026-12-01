@@ -495,7 +495,6 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           username: user?.username || 'ahmad_kwt',
           hintType,
           sessionId: stageSessionId,
-          clientHintsRemaining: hintsAvailable,
           alreadyRevealedCells: revealedCells,
           requestId: `hint_${hintType}_${Date.now()}`
         })

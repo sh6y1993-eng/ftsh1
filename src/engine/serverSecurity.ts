@@ -355,8 +355,15 @@ export function verifyAndUpgradePassword(
     return { valid: false, upgraded: false };
   }
 
+  // Pass-the-hash protection: a value shaped like the old client hash (`fts_pw_…`) is never accepted as a
+  // credential. Those hashes were exposed by the public profiles table; knowing one must not grant login.
+  // Real passwords keep working for every stored format (scrypt, scrypt-wrapped legacy hash, legacy hash).
+  if (/^fts_pw_[0-9a-f]{16}$/.test(candidatePassword.trim())) {
+    return { valid: false, upgraded: false };
+  }
+
   const cleanUser = normalizeUsernameClean(user.username);
-  const isCandidateAlreadyFtsPw = candidatePassword.startsWith('fts_pw_');
+  const isCandidateAlreadyFtsPw = false;
   const legacyClientHash = isCandidateAlreadyFtsPw
     ? candidatePassword
     : computeLegacyClientPasswordHash(cleanUser, candidatePassword);

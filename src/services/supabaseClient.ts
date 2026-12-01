@@ -917,56 +917,12 @@ export async function syncProfileWithSupabase(
   const { profile: serverProfile, serverSynced } = await syncAccountWithServerDetailed(profile, passwordHash);
   let normalizedProfile = mergePlayerProfiles(serverProfile, profile);
 
-  if (
-    !serverSynced &&
-    isSupabaseConfigured &&
-    !normalizedProfile.username.startsWith('room_cache_') &&
-    !normalizedProfile.username.startsWith('social_cache_')
-  ) {
-    try {
-      const cleanUser = normalizeUsernameKey(normalizedProfile.username);
-      // CRITICAL: Always fetch existing cloud progress BEFORE writing so a fresh browser/OAuth session NEVER wipes completed stages
-      const cloudExisting = await fetchCloudProfileFromSupabase(cleanUser, email);
-      if (cloudExisting) {
-        normalizedProfile = mergePlayerProfiles(normalizedProfile, cloudExisting);
-        normalizedProfile = saveUserToLocalMap(normalizedProfile);
-      }
+  // The game server is the only writer of player data. The app never writes the Supabase `profiles`
+  // table directly (that path let clients set coins, hints, e-mail and password hashes for any row).
+  // When the server is unreachable the profile simply stays local until the next successful sync.
+  void serverSynced;
+  void email;
 
-      const payload: Record<string, unknown> = {
-        id: normalizedProfile.id || `usr_${cleanUser}`,
-        username: cleanUser,
-        display_name: normalizedProfile.displayName || cleanUser,
-        avatar: normalizedProfile.avatar,
-        level: normalizedProfile.level || 1,
-        xp: normalizedProfile.xp || 0,
-        coins: typeof normalizedProfile.coins === 'number' ? normalizedProfile.coins : DEFAULT_FREE_ACCOUNT_COINS,
-        hints_remaining: typeof normalizedProfile.hintsRemaining === 'number' ? normalizedProfile.hintsRemaining : 5,
-        completed_levels: normalizedProfile.completedLevels || {},
-        multiplayer_wins: normalizedProfile.multiplayerWins || 0,
-        multiplayer_losses: normalizedProfile.multiplayerLosses || 0,
-        achievements: normalizedProfile.achievements || [],
-        updated_at: new Date().toISOString()
-      };
-      if (email && email.includes('@')) {
-        payload.email = email.trim().toLowerCase();
-      }
-      const resolvedPwHash = passwordHash || loadLocalPasswordsMap()[cleanUser];
-      if (resolvedPwHash) {
-        payload.password_hash = resolvedPwHash;
-      }
-      const headers = await getSupabaseRestHeaders({
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal'
-      });
-      await globalThis.fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=username`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload)
-      });
-    } catch {
-      // Non-blocking fallback
-    }
-  }
   return normalizedProfile;
 }
 

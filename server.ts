@@ -180,6 +180,10 @@ interface UserRecord {
   claimedSeasonTiers?: number[];
   starterPackPurchased?: boolean;
   granted20kFreeCoins?: boolean;
+  /** Apple `sub` of the Apple ID linked to this account (Sign in with Apple) */
+  appleSub?: string;
+  /** Set when a legacy cloud-only account was imported from the Supabase mirror */
+  importedFromCloudAt?: string;
   claimedSessionIds?: string[];
   processedRequestIds?: string[];
   activeRecoveryNonce?: string;
@@ -827,12 +831,13 @@ function normalizeServerSupabaseUrl(raw?: string): string {
 const SERVER_SUPABASE_URL = normalizeServerSupabaseUrl(
   process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || ''
 );
-const SERVER_SUPABASE_KEY = (
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.VITE_SUPABASE_ANON_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  ''
-).trim();
+// Server-side Supabase access requires the service-role key. The public anon key is never used here:
+// once profiles is locked down (server-only), anon cannot read or write it anyway, and using it would
+// silently send player data through the public role.
+const SERVER_SUPABASE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+if (!SERVER_SUPABASE_KEY && (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)) {
+  console.warn('[SUPABASE] SUPABASE_SERVICE_ROLE_KEY is not set: server-side profile mirroring is disabled.');
+}
 
 function buildSupabaseRestHeaders(
   apiKey: string,
@@ -871,45 +876,14 @@ async function syncProductionUserToSupabase(user: UserRecord): Promise<void> {
   if (!isRealCloudSyncUser(user.username)) return;
 
   try {
-    let mergedCompletedLevels = mergeCompletedLevelsRecord(user.completedLevels, null);
-    let mergedXp = user.xp || 0;
-    let mergedLevel = Math.max(user.level || 1, Math.floor(mergedXp / 300) + 1);
-    let mergedWins = user.multiplayerWins || 0;
-    let mergedLosses = user.multiplayerLosses || 0;
-    let mergedAchievements = Array.isArray(user.achievements) ? [...user.achievements] : [];
-
-    // Guard against overwriting higher cloud progress if this instance didn't have it yet
-    try {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 1800) : null;
-      try {
-        const existingRes = await fetch(
-          `${SERVER_SUPABASE_URL}/rest/v1/profiles?username=eq.${encodeURIComponent(user.username)}&select=level,xp,completed_levels,multiplayer_wins,multiplayer_losses,achievements&limit=1`,
-          {
-            headers: buildSupabaseRestHeaders(SERVER_SUPABASE_KEY),
-            ...(controller ? { signal: controller.signal } : {})
-          }
-        );
-        if (existingRes.ok) {
-          const rows = (await existingRes.json()) as any[];
-          const cloudRow = Array.isArray(rows) ? rows[0] : null;
-          if (cloudRow) {
-            mergedCompletedLevels = mergeCompletedLevelsRecord(mergedCompletedLevels, cloudRow.completed_levels);
-            mergedXp = Math.max(mergedXp, Number(cloudRow.xp) || 0);
-            mergedLevel = Math.max(mergedLevel, Number(cloudRow.level) || 1, Math.floor(mergedXp / 300) + 1);
-            mergedWins = Math.max(mergedWins, Number(cloudRow.multiplayer_wins) || 0);
-            mergedLosses = Math.max(mergedLosses, Number(cloudRow.multiplayer_losses) || 0);
-            if (Array.isArray(cloudRow.achievements)) {
-              mergedAchievements = Array.from(new Set([...mergedAchievements, ...cloudRow.achievements]));
-            }
-          }
-        }
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    } catch {
-      // Proceed with local record if pre-fetch fails
-    }
+    // The game server is the single source of truth: the mirror receives server values only.
+    // (Merging values back from the mirror let anyone who could write profiles inflate progress.)
+    const mergedCompletedLevels = mergeCompletedLevelsRecord(user.completedLevels, null);
+    const mergedXp = user.xp || 0;
+    const mergedLevel = Math.max(user.level || 1, Math.floor(mergedXp / 300) + 1);
+    const mergedWins = user.multiplayerWins || 0;
+    const mergedLosses = user.multiplayerLosses || 0;
+    const mergedAchievements = Array.isArray(user.achievements) ? [...user.achievements] : [];
 
     const payload: Record<string, unknown> = {
       id: user.id,
@@ -926,12 +900,8 @@ async function syncProductionUserToSupabase(user: UserRecord): Promise<void> {
       achievements: mergedAchievements,
       updated_at: new Date().toISOString()
     };
-    if (user.email) {
-      payload.email = user.email;
-    }
-    if (user.passwordHash) {
-      payload.password_hash = user.passwordHash;
-    }
+    // Password hashes and e-mail addresses are never copied to the mirror (they live only on the game server).
+    // Existing mirror columns are left untouched by this upsert (merge-duplicates only writes sent columns).
 
     await fetch(`${SERVER_SUPABASE_URL}/rest/v1/profiles?on_conflict=username`, {
       method: 'POST',
@@ -1041,12 +1011,17 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
         username: clean,
         displayName: row.display_name || clean,
         ...(row.email ? { email: String(row.email).toLowerCase() } : {}),
-        passwordHash: row.password_hash || hashPasswordScrypt(`cloud_${clean}`),
+        // Only well-formed legacy hashes are accepted; anything else gets an unusable random hash
+        passwordHash: isAcceptableImportedPasswordHash(row.password_hash)
+          ? String(row.password_hash)
+          : hashPasswordScrypt(`cloud_${clean}_${crypto.randomBytes(16).toString('hex')}`),
         avatar: row.avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
         level: Number(row.level) || 1,
         xp: Number(row.xp) || 0,
-        coins: typeof row.coins === 'number' ? row.coins : 150,
-        hintsRemaining: typeof row.hints_remaining === 'number' ? row.hints_remaining : 5,
+        // Cloud-only (legacy) balances were written by clients and cannot be trusted: clamp them
+        coins: clampImportedNumber(row.coins, 0, DEFAULT_FREE_ACCOUNT_COINS, 150),
+        hintsRemaining: clampImportedNumber(row.hints_remaining, 0, MAX_IMPORTED_HINTS, 5),
+        importedFromCloudAt: new Date().toISOString(),
         completedLevels: mergeCompletedLevelsRecord(row.completed_levels, null),
         multiplayerWins: Number(row.multiplayer_wins) || 0,
         multiplayerLosses: Number(row.multiplayer_losses) || 0,
@@ -1054,46 +1029,25 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
         createdAt: row.created_at || new Date().toISOString()
       });
       changed = true;
-    } else {
-      if (row.password_hash && !existing.passwordHash) {
-        existing.passwordHash = row.password_hash;
-        changed = true;
-      }
-      if (row.email && !existing.email) {
-        existing.email = String(row.email).toLowerCase();
-        changed = true;
-      }
-      const prevCount = Object.keys(existing.completedLevels || {}).length;
-      const mergedLevels = mergeCompletedLevelsRecord(existing.completedLevels, row.completed_levels);
-      const nextCount = Object.keys(mergedLevels).length;
-      const cloudXp = Number(row.xp) || 0;
-      const cloudLevel = Number(row.level) || 1;
-      const cloudWins = Number(row.multiplayer_wins) || 0;
-      const cloudLosses = Number(row.multiplayer_losses) || 0;
-      const cloudAchievements = Array.isArray(row.achievements) ? row.achievements : [];
-
-      if (
-        nextCount > prevCount ||
-        cloudXp > (existing.xp || 0) ||
-        cloudLevel > (existing.level || 1) ||
-        cloudWins > (existing.multiplayerWins || 0) ||
-        cloudLosses > (existing.multiplayerLosses || 0) ||
-        cloudAchievements.some((a: string) => !(existing.achievements || []).includes(a))
-      ) {
-        existing.completedLevels = mergedLevels;
-        existing.xp = Math.max(existing.xp || 0, cloudXp);
-        existing.level = Math.max(existing.level || 1, cloudLevel, Math.floor(existing.xp / 300) + 1);
-        existing.multiplayerWins = Math.max(existing.multiplayerWins || 0, cloudWins);
-        existing.multiplayerLosses = Math.max(existing.multiplayerLosses || 0, cloudLosses);
-        existing.achievements = Array.from(new Set([...(existing.achievements || []), ...cloudAchievements]));
-        existing.completedLevelsCount = Object.keys(mergedLevels).length;
-        existing.totalScore = Object.values(mergedLevels).reduce((acc, l) => acc + (l.score || 0), 0);
-        ensureUserFields(existing);
-        changed = true;
-      }
     }
+    // Accounts that already exist on the game server are authoritative and are never modified from
+    // the mirror (no password/e-mail fill-in, no progress merge): the mirror was publicly writable.
   }
   return changed;
+}
+
+const MAX_IMPORTED_HINTS = 50;
+
+function clampImportedNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+/** Legacy cloud-only accounts may carry a scrypt hash or the old client `fts_pw_` hash; nothing else. */
+function isAcceptableImportedPasswordHash(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  return isScryptHash(value) || /^fts_pw_[0-9a-f]{16}$/.test(value);
 }
 
 async function hydrateSingleProductionUserFromSupabase(usernameOrEmail: string): Promise<UserRecord | null> {
@@ -2616,9 +2570,18 @@ app.post('/api/auth/apple', async (req, res) => {
   );
   const candidateCleanUser = normalizeUsername(emailPrefix) || fallbackCleanUser;
 
+  // Link ONLY to an account that provably belongs to this Apple identity: the Apple account id, a stored
+  // Apple `sub`, or the exact Apple-verified e-mail already on the account. Matching by the e-mail prefix
+  // as a username let anyone with an Apple ID such as "<victim>@domain" take over the account "victim".
+  const normalizedAppleEmail = resolvedEmail.trim().toLowerCase();
+  const appleEmailVerified = claims.emailVerified === true;
   const existingUser =
     Object.values(db.users).find(u => u.id === expectedAppleId) ||
-    (candidateCleanUser ? db.users[candidateCleanUser] : undefined);
+    Object.values(db.users).find(u => u.appleSub === resolvedSub) ||
+    (normalizedAppleEmail && appleEmailVerified
+      ? Object.values(db.users).find(u => (u.email || '').trim().toLowerCase() === normalizedAppleEmail)
+      : undefined);
+  void candidateCleanUser;
 
   if (existingUser) {
     if (Array.isArray(db.deletedUsernames)) {
@@ -2626,6 +2589,9 @@ app.post('/api/auth/apple', async (req, res) => {
     }
     if (resolvedEmail && !existingUser.email) {
       existingUser.email = resolvedEmail;
+    }
+    if (!existingUser.appleSub) {
+      existingUser.appleSub = resolvedSub;
     }
     // Preserve existing displayName unless a new non-empty fullName is explicitly provided
     if (typeof fullName === 'string' && fullName.trim() && existingUser.displayName === existingUser.username) {
@@ -2667,6 +2633,7 @@ app.post('/api/auth/apple', async (req, res) => {
     username: cleanUser,
     displayName: resolvedDisplayName,
     ...(resolvedEmail ? { email: resolvedEmail } : {}),
+    appleSub: resolvedSub,
     passwordHash: hashPasswordScrypt(`apple_jwks_${resolvedSub}_${Date.now()}`),
     avatar: '/assets/images/login_kuwaiti_mascot_1794483388654.jpg',
     level: 1,
@@ -3277,8 +3244,9 @@ app.post('/api/progress/reset', (req, res) => {
   user.completedLevels = {};
   user.level = 1;
   user.xp = 0;
-  user.coins = 100;
-  user.hintsRemaining = 5;
+  // Resetting progress never grants currency (and never clears a negative balance)
+  user.coins = Math.min(Number(user.coins) || 0, 100);
+  user.hintsRemaining = Math.min(Number(user.hintsRemaining) || 0, 5);
   user.multiplayerWins = 0;
   user.multiplayerLosses = 0;
   user.achievements = [];
@@ -4049,15 +4017,7 @@ app.post('/api/hints/use', (req, res) => {
       }
     }
 
-    const clientHints = Number(req.body?.clientHintsRemaining);
-    if (
-      user.hintsRemaining < hintDef.hintCost &&
-      Number.isFinite(clientHints) &&
-      clientHints >= hintDef.hintCost &&
-      clientHints <= 50
-    ) {
-      user.hintsRemaining = Math.floor(clientHints);
-    }
+    // The hint balance is server-owned: a client-reported balance (`clientHintsRemaining`) is ignored.
 
     let usedFreeHints = false;
     if (user.hintsRemaining >= hintDef.hintCost) {
@@ -6784,34 +6744,10 @@ app.post('/api/rooms/claim-word', async (req, res) => {
   if (!verified) return;
 
   const cleanCode = (code || '').trim().toUpperCase();
-  let room = activeRooms[cleanCode];
+  const room = activeRooms[cleanCode];
 
-  // Vercel serverless / cold start fallback: if room is missing in memory, fetch snapshot from Supabase Cloud profile store
-  if ((!room || room.state !== 'PLAYING') && SERVER_SUPABASE_URL && SERVER_SUPABASE_KEY) {
-    try {
-      const cacheKey = `room_cache_${cleanCode.toLowerCase()}`;
-      const cloudRes = await globalThis.fetch(
-        `${SERVER_SUPABASE_URL}/rest/v1/profiles?username=eq.${encodeURIComponent(cacheKey)}&select=completed_levels&limit=1`,
-        {
-          method: 'GET',
-          headers: buildSupabaseRestHeaders(SERVER_SUPABASE_KEY)
-        }
-      );
-      if (cloudRes.ok) {
-        const rows = await cloudRes.json().catch(() => []);
-        if (Array.isArray(rows) && rows.length > 0) {
-          const row = rows[0];
-          const cloudRoom = row.completed_levels?.__room;
-          if (cloudRoom && cloudRoom.code) {
-            activeRooms[cleanCode] = cloudRoom;
-            room = cloudRoom;
-          }
-        }
-      }
-    } catch {
-      // ignore cloud fetch error
-    }
-  }
+  // Rooms are server-authoritative and persisted on the server's disk (active-rooms.json). They are never
+  // recreated from Supabase `room_cache_*` rows, which any anonymous client could write (room injection).
 
   if (!room || room.state !== 'PLAYING') {
     return res.status(400).json({ success: false, error: 'الغرفة غير نشطة حالياً' });
