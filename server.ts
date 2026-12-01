@@ -2568,20 +2568,16 @@ app.post('/api/auth/apple', async (req, res) => {
   const fallbackCleanUser = normalizeUsername(
     `apple_${resolvedSub.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 18)}`
   );
-  const candidateCleanUser = normalizeUsername(emailPrefix) || fallbackCleanUser;
-
-  // Link ONLY to an account that provably belongs to this Apple identity: the Apple account id, a stored
-  // Apple `sub`, or the exact Apple-verified e-mail already on the account. Matching by the e-mail prefix
-  // as a username let anyone with an Apple ID such as "<victim>@domain" take over the account "victim".
-  const normalizedAppleEmail = resolvedEmail.trim().toLowerCase();
-  const appleEmailVerified = claims.emailVerified === true;
+  // An Apple ID reaches ONLY the account already bound to its Apple subject (`sub`):
+  //  1. an account whose stored `appleSub` equals this `sub`, or
+  //  2. an Apple account created before `appleSub` was stored (id derived from this `sub`) that is not
+  //     bound to a different `sub`.
+  // The e-mail is NEVER used to pick an existing account (not the prefix as a username, not an exact
+  // e-mail match, even when Apple marks it verified): e-mails on accounts are user-entered and unverified,
+  // and prefix matching let anyone with an Apple ID such as "<victim>@domain" take over "victim".
   const existingUser =
-    Object.values(db.users).find(u => u.id === expectedAppleId) ||
     Object.values(db.users).find(u => u.appleSub === resolvedSub) ||
-    (normalizedAppleEmail && appleEmailVerified
-      ? Object.values(db.users).find(u => (u.email || '').trim().toLowerCase() === normalizedAppleEmail)
-      : undefined);
-  void candidateCleanUser;
+    Object.values(db.users).find(u => u.id === expectedAppleId && (!u.appleSub || u.appleSub === resolvedSub));
 
   if (existingUser) {
     if (Array.isArray(db.deletedUsernames)) {
@@ -2611,7 +2607,12 @@ app.post('/api/auth/apple', async (req, res) => {
     });
   }
 
-  const cleanUser = fallbackCleanUser || candidateCleanUser;
+  // New Apple account: the username comes from the Apple subject only (never from the e-mail) and an
+  // existing account with that username is never overwritten.
+  let cleanUser = fallbackCleanUser;
+  while (cleanUser && db.users[cleanUser]) {
+    cleanUser = normalizeUsername(`${fallbackCleanUser}_${crypto.randomBytes(2).toString('hex')}`);
+  }
   if (!cleanUser) {
     return res.status(400).json({
       success: false,
