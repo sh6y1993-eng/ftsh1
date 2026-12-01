@@ -3232,6 +3232,7 @@ const handleAdminReportStatusUpdate = (req: express.Request, res: express.Respon
 app.patch('/api/admin/reports/:id/status', handleAdminReportStatusUpdate);
 app.post('/api/admin/reports/:id/status', handleAdminReportStatusUpdate);
 
+// Restart stages («إعادة بدء المراحل»). Path kept for compatibility with the shipped 1.0 app.
 app.post('/api/progress/reset', (req, res) => {
   const { username } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
@@ -3242,20 +3243,21 @@ app.post('/api/progress/reset', (req, res) => {
     return res.status(404).json({ error: 'المستخدم غير موجود' });
   }
 
+  // «إعادة بدء المراحل» (restart stages): ONLY stage progress goes back to the beginning.
+  // Kept unchanged: level, XP, coins, hints, wins/losses, achievements, daily challenges and their
+  // claim state, claimed sessions, purchases/inventory/cosmetics/VIP/starter pack and everything else.
+  // (Clearing achievements, rerolling daily challenges or touching balances let players re-earn rewards
+  // or lose what they own.)
   user.completedLevels = {};
-  user.level = 1;
-  user.xp = 0;
-  // Resetting progress never grants currency (and never clears a negative balance)
-  user.coins = Math.min(Number(user.coins) || 0, 100);
-  user.hintsRemaining = Math.min(Number(user.hintsRemaining) || 0, 5);
-  user.multiplayerWins = 0;
-  user.multiplayerLosses = 0;
-  user.achievements = [];
-  user.claimedSessionIds = [];
+  user.completedLevelsCount = 0;
+  user.totalScore = 0; // sum of stage scores only (see stage completion)
   ensureUserFields(user);
-  ensureUserDailyChallenges(user, true);
 
   saveDatabase(db);
+  // Keep the mirror in step so no cloud read can bring the old stages back
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
   res.json({ success: true, user: sanitizeUserForClient(user) });
 });
 

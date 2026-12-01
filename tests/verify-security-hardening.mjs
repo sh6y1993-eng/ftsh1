@@ -9,7 +9,7 @@
  *   - pass-the-hash with a leaked `fts_pw_` hash is refused, the real password still works
  *   - rooms are never recreated from `room_cache_*` rows (room injection)
  *   - `/api/hints/use` ignores a client-reported hint balance
- *   - `/api/progress/reset` never grants coins or hints
+ *   - `/api/progress/reset` («إعادة بدء المراحل») never changes coins or hints
  */
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -228,12 +228,13 @@ try {
     `hints=${forged.data?.hintsRemaining} coins=${coinsBefore}->${forged.data?.coins}`
   );
 
+  const walletBefore = (await call(`/api/auth/me?username=${REAL}`, 'GET', null, token)).data?.user || {};
   const reset = await call('/api/progress/reset', 'POST', { username: REAL }, token);
   const afterReset = (await call(`/api/auth/me?username=${REAL}`, 'GET', null, token)).data?.user || {};
   check(
-    'Progress reset never grants hints or coins',
-    reset.status === 200 && afterReset.hintsRemaining === 0 && afterReset.coins <= 100,
-    `status=${reset.status} hints=${afterReset.hintsRemaining} coins=${afterReset.coins}`
+    'Restart stages («إعادة بدء المراحل») leaves coins and hints exactly as they were',
+    reset.status === 200 && afterReset.hintsRemaining === walletBefore.hintsRemaining && afterReset.coins === walletBefore.coins,
+    `status=${reset.status} hints=${walletBefore.hintsRemaining}->${afterReset.hintsRemaining} coins=${walletBefore.coins}->${afterReset.coins}`
   );
 } catch (err) {
   failed++;

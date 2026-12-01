@@ -679,6 +679,31 @@ export function saveUserToLocalMap(profile: PlayerProfile): PlayerProfile {
   return enriched;
 }
 
+/**
+ * Applies the server result of «إعادة بدء المراحل» (POST /api/progress/reset) on this device.
+ * saveUserToLocalMap() deliberately merges with the previous local copy (it never lets a stale profile wipe
+ * earned stages), which would bring the old stages back; so the local stage progress is cleared first and
+ * the server profile (authoritative for coins, hints, level, XP, etc.) is then saved as usual.
+ */
+export function applyServerStageRestart(serverUser: PlayerProfile): PlayerProfile {
+  try {
+    const cleanKey = normalizeUsernameKey(serverUser.username);
+    const map = loadLocalUsersMap();
+    if (map[cleanKey]) {
+      map[cleanKey] = {
+        ...map[cleanKey],
+        completedLevels: serverUser.completedLevels || {},
+        completedLevelsCount: serverUser.completedLevelsCount || 0,
+        totalScore: serverUser.totalScore || 0
+      };
+      localStorage.setItem(LOCAL_USERS_DB_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return saveUserToLocalMap(serverUser);
+}
+
 export function getLocalUserProfile(username?: string | null): PlayerProfile | null {
   const map = loadLocalUsersMap();
   const sanitizeLoaded = (raw: PlayerProfile): PlayerProfile => {

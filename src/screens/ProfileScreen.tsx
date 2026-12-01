@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { RestartStagesDialog, RESTART_STAGES_LABEL } from '../components/RestartStagesDialog';
 import {
   PlayerProfile,
   ScreenState,
@@ -63,6 +64,7 @@ import {
   getAllKnownPlayers,
   safeApiJson,
   apiFetch,
+  applyServerStageRestart,
   deletePlayerAccountPermanently
 } from '../services/supabaseClient';
 import { checkTextModeration } from '../engine/moderation';
@@ -142,6 +144,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [editName, setEditName] = useState(user.displayName);
   const [savingProfile, setSavingProfile] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [restartOpen, setRestartOpen] = useState(false);
+  const [restartBusy, setRestartBusy] = useState(false);
+  const [restartError, setRestartError] = useState('');
   const [allPlayers, setAllPlayers] = useState<PlayerProfile[]>([]);
 
   // Friends state
@@ -629,16 +634,33 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
-  const handleResetProgress = async () => {
-    sounds.playTap();
-    const resetUser: PlayerProfile = {
-      ...user,
-      completedLevels: {},
-      completedLevelsCount: 0,
-      totalScore: 0,
-      totalWordsFound: 0
-    };
-    await persistAndSyncProfile(resetUser, 'تم تصفير نجوم ومراحل هذا اللاعب بنجاح.');
+  // «إعادة بدء المراحل»: the server is the source of truth (the old version only cleared stages on the
+  // device, so the server/sync brought them back). Nothing is sent until the player confirms.
+  const confirmRestartStages = async () => {
+    if (restartBusy) return;
+    setRestartBusy(true);
+    setRestartError('');
+    try {
+      const res = await apiFetch('/api/progress/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: user.username })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.user) {
+        const saved = applyServerStageRestart(data.user);
+        onUpdateUser(saved);
+        setRestartOpen(false);
+        setStatusMsg('تمت إعادة بدء المراحل. بقيت عملاتك وتلميحاتك ومستواك وإنجازاتك كما هي.');
+        setTimeout(() => setStatusMsg(''), 3800);
+      } else {
+        setRestartError(data.error || 'تعذر إعادة بدء المراحل، حاول مرة أخرى.');
+      }
+    } catch {
+      setRestartError('تعذر الاتصال بالخادم، حاول مرة أخرى.');
+    } finally {
+      setRestartBusy(false);
+    }
   };
 
   const handleCopyRecoveryCode = () => {
@@ -689,6 +711,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       dir="rtl"
       className="safe-screen fixed inset-0 z-40 w-full h-dvh bg-[#02131f] flex flex-col overflow-y-auto overflow-x-hidden select-none"
     >
+      <RestartStagesDialog
+        open={restartOpen}
+        busy={restartBusy}
+        errorMessage={restartError}
+        onConfirm={confirmRestartStages}
+        onCancel={() => {
+          setRestartOpen(false);
+          setRestartError('');
+        }}
+      />
       {/* Ambient dark-teal blurred backdrop */}
       <div
         className="fixed inset-0 bg-cover bg-center scale-110 blur-3xl opacity-30 pointer-events-none"
@@ -1621,11 +1653,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 {playerStats.totalStars > 0 && (
                   <button
                     type="button"
-                    onClick={handleResetProgress}
-                    className="w-full py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() => {
+                      sounds.playTap();
+                      setRestartError('');
+                      setRestartOpen(true);
+                    }}
+                    className="w-full py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>تصفير نجوم وإحصائيات هذا اللاعب</span>
+                    <span>{RESTART_STAGES_LABEL}</span>
                   </button>
                 )}
               </div>
