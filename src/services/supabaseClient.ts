@@ -404,7 +404,8 @@ export function normalizeUsernameKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, '_');
 }
 
-export const DEFAULT_FREE_ACCOUNT_COINS = 20000;
+// Starting balance shown for a brand-new local profile until the server answers (the server is authoritative)
+export const DEFAULT_FREE_ACCOUNT_COINS = 200;
 
 export function ensureFullProfileDefaults(profile: PlayerProfile): PlayerProfile {
   const completedLevels = profile.completedLevels || {};
@@ -419,11 +420,9 @@ export function ensureFullProfileDefaults(profile: PlayerProfile): PlayerProfile
       : completedCount * 6;
 
   const granted20k = profile.granted20kFreeCoins === true;
-  const resolvedCoins = granted20k
-    ? typeof profile.coins === 'number'
-      ? profile.coins
-      : DEFAULT_FREE_ACCOUNT_COINS
-    : Math.max(typeof profile.coins === 'number' ? profile.coins : 0, DEFAULT_FREE_ACCOUNT_COINS);
+  // The device never invents coins: it shows the server balance (no client-side 20,000 top-up)
+  void granted20k;
+  const resolvedCoins = typeof profile.coins === 'number' ? profile.coins : DEFAULT_FREE_ACCOUNT_COINS;
 
   const rawDaily = profile.dailyChallenges || createDefaultDailyChallenges();
   const normalizedDaily: DailyChallengesState = {

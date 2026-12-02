@@ -18,10 +18,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             if bridgeVC.bridge?.plugin(withName: "NativeAppleSignIn") == nil {
                 bridgeVC.bridge?.registerPluginInstance(NativeAppleSignInPlugin())
             }
+            if bridgeVC.bridge?.plugin(withName: "NativeStoreKit") == nil {
+                bridgeVC.bridge?.registerPluginInstance(NativeStoreKitPlugin())
+            }
         } else if let bridgeVC = self.window?.rootViewController as? CAPBridgeViewController {
             bridgeVC.loadViewIfNeeded()
             if bridgeVC.bridge?.plugin(withName: "NativeAppleSignIn") == nil {
                 bridgeVC.bridge?.registerPluginInstance(NativeAppleSignInPlugin())
+            }
+            if bridgeVC.bridge?.plugin(withName: "NativeStoreKit") == nil {
+                bridgeVC.bridge?.registerPluginInstance(NativeStoreKitPlugin())
             }
         }
 

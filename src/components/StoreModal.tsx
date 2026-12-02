@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { sounds } from '../utils/audio';
 import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
+import { RealMoneyStore } from './RealMoneyStore';
 
 type StoreTab = 'OFFERS' | 'CARDS' | 'POWERUPS' | 'COSMETICS';
 
@@ -639,6 +640,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           {/* ================================================================= */}
           {activeTab === 'OFFERS' && (
             <div className="space-y-4">
+              <RealMoneyStore user={user} onUpdateUser={onUpdateUser} onNavigate={onNavigate} onClose={onClose} />
               {/* Daily & Weekly Free Rewards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="p-3.5 rounded-2xl bg-[#061c2c] border border-lime-400/40 flex items-center justify-between gap-2">

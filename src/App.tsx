@@ -18,6 +18,7 @@ import { Navbar } from './components/Navbar';
 import { SplashScreen } from './screens/SplashScreen';
 import { AuthScreen } from './screens/AuthScreen';
 import { ProfileSelectorScreen } from './screens/ProfileSelectorScreen';
+import { processUnfinishedIapTransactions, startIapTransactionListener } from './services/iapService';
 import { HomeScreen } from './screens/HomeScreen';
 import { GameModeScreen } from './screens/GameModeScreen';
 import { CategoryScreen } from './screens/CategoryScreen';
@@ -163,6 +164,23 @@ export default function App() {
     }
     setCurrentScreen('AUTH');
   };
+
+  // Apple purchases: report anything left unfinished (app closed during a purchase, Ask to Buy, ...) for
+  // the signed-in player, and keep listening for purchases that complete later.
+  useEffect(() => {
+    const username = activeProfile?.username;
+    if (!username || username.startsWith('guest_')) return;
+    void startIapTransactionListener(
+      () => activeProfileRef.current?.username || null,
+      serverUser => handleSelectActiveProfile(saveUserToLocalMap(serverUser))
+    );
+    void processUnfinishedIapTransactions(username).then(serverUser => {
+      if (serverUser && activeProfileRef.current?.username === serverUser.username) {
+        handleSelectActiveProfile(saveUserToLocalMap(serverUser));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProfile?.username]);
 
   // The server says this session's account no longer exists (deleted, or its name was registered again):
   // forget it on this device and go back to sign-in. Only the explicit ACCOUNT_NOT_FOUND code triggers this.
