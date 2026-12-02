@@ -125,7 +125,9 @@ async function startServer(extraEnv = {}) {
     }
     await sleep(250);
   }
-  for (let i = 0; i < 40 && !/\[IAP\]/.test(logs) && env.FATTESHHA_IAP_ENABLED === '1'; i++) await sleep(250);
+  // the verifier also starts with the store switched off when purchases already exist (refunds keep working)
+  const historyExists = fs.existsSync(path.join(dataDir, 'database.json')) && Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'database.json'), 'utf-8')).iapTransactions || {}).length > 0;
+  for (let i = 0; i < 40 && !/\[IAP\]/.test(logs) && (env.FATTESHHA_IAP_ENABLED === '1' || historyExists); i++) await sleep(250);
 }
 async function stopServer() {
   if (!child) return;
@@ -279,6 +281,21 @@ try {
   const off = await call('/api/iap/config?username=buyer_a', 'GET', null, ta);
   const offBuy = await call('/api/iap/verify', 'POST', { username: 'buyer_a', signedTransaction: jws1 }, ta);
   check('Kill switch: FATTESHHA_IAP_ENABLED=0 hides the store and refuses purchases', off.data.enabled === false && offBuy.status === 503);
+  // switching sales off must not lose refunds of purchases already made
+  const cOff = (await me('buyer_a', ta)).coins;
+  const offRefund = await call('/api/iap/notifications', 'POST', {
+    signedPayload: await notificationPayload('REFUND', await sign({ ...p1, revocationDate: Date.now(), revocationReason: 0 }))
+  });
+  check('Kill switch: refund notifications are still applied while sales are off', offRefund.status === 200 && (await me('buyer_a', ta)).coins === cOff - 550, `status=${offRefund.status}`);
+  const consumption = await call('/api/iap/notifications', 'POST', { signedPayload: await notificationPayload('CONSUMPTION_REQUEST', await sign(txPayload({ appAccountToken: tokA, productId: 'com.fatteshha.coins100' }))) });
+  const reqs = readDb().iapConsumptionRequests || [];
+  check('CONSUMPTION_REQUEST: refund request recorded (not silently dropped), balance untouched', consumption.status === 200 && reqs.length === 1 && (await me('buyer_a', ta)).coins === cOff - 550);
+
+  // pinned Apple root fingerprint equals Apple's own copy shipped in @apple/app-store-server-library
+  const libTest = fs.readFileSync(path.join(ROOT_DIR, 'node_modules/@apple/app-store-server-library/dist/tests/unit-tests/jws_verification.test.js'), 'utf-8');
+  const g3 = [...libTest.matchAll(/[A-Za-z0-9+/=]{400,}/g)].map(m => m[0]).find(b => new crypto.X509Certificate(Buffer.from(b, 'base64')).subject.includes('CN=Apple Root CA - G3'));
+  const pinnedSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/engine/appleIapVerifier.ts'), 'utf-8').match(/APPLE_ROOT_CA_G3_SHA256 = '([0-9a-f]{64})'/)?.[1];
+  check('Pinned Apple Root CA G3 fingerprint matches Apple\u2019s library copy', Boolean(g3) && crypto.createHash('sha256').update(Buffer.from(g3, 'base64')).digest('hex') === pinnedSrc);
 } catch (err) {
   failed++;
   failures.push('crash');

@@ -273,6 +273,8 @@ interface DatabaseState {
   iapTransactions?: Record<string, any>;
   coinLedger?: any[];
   iapNotifications?: string[];
+  /** Refund requests Apple sent for review (CONSUMPTION_REQUEST); kept so an admin can see them. */
+  iapConsumptionRequests?: { transactionId: string; productId?: string; username?: string; receivedAt: string; notificationUUID?: string }[];
   /** Permanent record of deleted account identities (never removed, unlike deletedUsernames) */
   deletedIdentities?: { username: string; id: string; deletedAt: string; source?: string }[];
   reports?: PlayerReport[];
@@ -3885,6 +3887,8 @@ app.post('/api/admin/accounts/purge/execute', async (req, res) => {
 //  - transactionId is the idempotency key: a purchase is granted exactly once
 //  - App Store Server Notifications V2 handle refunds / refund reversals (balances may go negative)
 // Kill switch: FATTESHHA_IAP_ENABLED=1 enables purchases; anything else hides the paid store.
+// The kill switch stops SALES only: once any purchase exists, Apple notifications (refunds, refund
+// reversals, late charges) keep being verified and applied even with the store switched off.
 // =============================================================================================
 interface IapTransactionRecord {
   transactionId: string;
@@ -3915,7 +3919,8 @@ const IAP_ENABLED = (process.env.FATTESHHA_IAP_ENABLED || '').trim() === '1';
 const IAP_BUNDLE_ID = (process.env.APPLE_BUNDLE_ID || 'com.fatteshha.kuwaitgame').trim();
 const IAP_APP_APPLE_ID = Number(process.env.APPLE_APP_APPLE_ID) || undefined;
 let iapVerifierReady = false;
-if (IAP_ENABLED) {
+const IAP_HAS_PURCHASE_HISTORY = Object.keys(prodDb.iapTransactions || {}).length > 0;
+if (IAP_ENABLED || IAP_HAS_PURCHASE_HISTORY) {
   void initAppleIapVerifier({
     bundleId: IAP_BUNDLE_ID,
     appAppleId: IAP_APP_APPLE_ID,
@@ -3931,6 +3936,8 @@ if (IAP_ENABLED) {
   });
 }
 const iapAvailable = () => IAP_ENABLED && iapVerifierReady;
+// Notifications need only a working verifier (not the sales switch); without it Apple retries later
+const iapNotificationsReady = () => iapVerifierReady;
 
 function iapLedger(user: UserRecord, asset: 'coins' | 'hints', delta: number, kind: CoinLedgerEntry['kind'], ref: string) {
   if (!Array.isArray(prodDb.coinLedger)) prodDb.coinLedger = [];
@@ -4052,7 +4059,7 @@ app.post('/api/iap/verify', async (req, res) => {
 
 // App Store Server Notifications V2 (URL set in App Store Connect for Production and Sandbox)
 app.post('/api/iap/notifications', async (req, res) => {
-  if (!iapAvailable()) return res.status(503).json({ success: false });
+  if (!iapNotificationsReady()) return res.status(503).json({ success: false });
   const signedPayload = req.body?.signedPayload;
   if (typeof signedPayload !== 'string') return res.status(400).json({ success: false });
   let parsed: Awaited<ReturnType<typeof verifySignedNotification>>;
@@ -4106,6 +4113,18 @@ app.post('/api/iap/notifications', async (req, res) => {
     }
     tx.status = 'granted';
     tx.refundedAt = undefined;
+  } else if (type === 'CONSUMPTION_REQUEST' && transaction) {
+    // A customer asked Apple for a refund of a consumable. Answering with consumption data needs the App Store
+    // Server API key (not configured); the request is recorded so it is visible and not silently lost.
+    if (!Array.isArray(prodDb.iapConsumptionRequests)) prodDb.iapConsumptionRequests = [];
+    prodDb.iapConsumptionRequests.push({
+      transactionId: transaction.transactionId,
+      productId: transaction.productId ? String(transaction.productId) : undefined,
+      username: tx?.username || undefined,
+      receivedAt: new Date().toISOString(),
+      notificationUUID: notification.notificationUUID
+    });
+    if (prodDb.iapConsumptionRequests.length > 2000) prodDb.iapConsumptionRequests = prodDb.iapConsumptionRequests.slice(-2000);
   } else if (type === 'ONE_TIME_CHARGE' && transaction && !tx && !transaction.revocationDate && IAP_PRODUCTS[String(transaction.productId)]) {
     // The app may have closed before it could report the purchase: grant it to the bound account
     const owner = Object.values(prodDb.users).find(
