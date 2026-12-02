@@ -191,6 +191,8 @@ interface UserRecord {
     reason: string;
     flaggedAt: string;
   };
+  /** Imported account needs a verified password-reset/recovery flow because its mirror hash was unsafe. */
+  credentialReviewRequired?: boolean;
   claimedSessionIds?: string[];
   processedRequestIds?: string[];
   activeRecoveryNonce?: string;
@@ -1026,6 +1028,7 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
               flaggedAt: new Date().toISOString()
             }
           : undefined;
+      const credentialReviewRequired = !isAcceptableImportedPasswordHash(row.password_hash);
       if (importedBalanceReview) {
         console.warn(
           `[SUPABASE IMPORT REVIEW] ${clean}: balance exceeds safe import limits; spendable values were capped and reported values retained server-side for manual verification.`
@@ -1048,6 +1051,7 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
         hintsRemaining: clampImportedNumber(row.hints_remaining, 0, MAX_IMPORTED_HINTS, 5),
         importedFromCloudAt: new Date().toISOString(),
         ...(importedBalanceReview ? { importedBalanceReview } : {}),
+        ...(credentialReviewRequired ? { credentialReviewRequired: true } : {}),
         completedLevels: mergeCompletedLevelsRecord(row.completed_levels, null),
         multiplayerWins: Number(row.multiplayer_wins) || 0,
         multiplayerLosses: Number(row.multiplayer_losses) || 0,
