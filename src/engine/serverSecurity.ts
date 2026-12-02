@@ -420,6 +420,9 @@ export function sanitizeUserForClient<T extends Record<string, any>>(
   if (!user) return null;
   const {
     passwordHash: _pw,
+    appleSub: _appleSub,
+    importedBalanceReview: _balanceReview,
+    credentialReviewRequired: _credentialReviewRequired,
     processedRequestIds: _reqIds,
     claimedSessionIds: _sessIds,
     usedRecoveryNonces: _recNonces,
