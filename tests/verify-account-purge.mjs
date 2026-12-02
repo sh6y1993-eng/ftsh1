@@ -48,8 +48,10 @@ const mock = http.createServer((req, res) => {
     const id = url.searchParams.get('id')?.replace(/^eq\./, '');
     const un = url.searchParams.get('username')?.replace(/^eq\./, '');
     sbDeletes.push({ id, username: un });
+    // PostgREST semantics: eq is case-sensitive; with Prefer: return=representation the deleted rows come back
+    const removed = profiles.filter(r => String(r.id) === id && r.username === un);
     profiles = profiles.filter(r => !(String(r.id) === id && r.username === un));
-    return send(204);
+    return String(req.headers.prefer || '').includes('return=representation') ? send(200, removed) : send(204);
   }
   if (url.pathname === '/rest/v1/profiles') {
     req.resume();
