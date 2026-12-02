@@ -1295,6 +1295,9 @@ export async function authenticateWithAppleAccount(params: {
     if (token && data.user.username) {
       saveStoredAuthToken(data.user.username, token);
     }
+    if (data.mustSetPassword === true && data.user.username) {
+      markPasswordSetupRequired(data.user.username);
+    }
     return saveUserToLocalMap({
       ...data.user,
       authToken: token
@@ -1302,6 +1305,112 @@ export async function authenticateWithAppleAccount(params: {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+// ============================================================================
+// 1B-2. VERIFIED RECOVERY FOR IMPORTED ACCOUNTS (untrusted mirror password)
+// The server refuses password login for these accounts (ACCOUNT_RECOVERY_REQUIRED). The owner gets in with
+// Apple (bound sub) or a single-use code from support, then chooses a new password here. The "pending"
+// marker is only a UI reminder; the server alone decides whether a password may be set.
+// ============================================================================
+const PASSWORD_SETUP_KEY = 'fatteshha_password_setup_required';
+
+function loadPasswordSetupList(): string[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PASSWORD_SETUP_KEY) : null;
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter(v => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePasswordSetupList(list: string[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(PASSWORD_SETUP_KEY, JSON.stringify(list));
+  } catch {
+    // storage unavailable: the reminder simply will not persist
+  }
+}
+
+export function markPasswordSetupRequired(username: string): void {
+  const key = normalizeUsernameKey(username);
+  if (!key) return;
+  const list = loadPasswordSetupList();
+  if (!list.includes(key)) savePasswordSetupList([...list, key]);
+}
+
+export function isPasswordSetupRequired(username?: string | null): boolean {
+  if (!username) return false;
+  return loadPasswordSetupList().includes(normalizeUsernameKey(username));
+}
+
+export function clearPasswordSetupRequired(username: string): void {
+  const key = normalizeUsernameKey(username);
+  savePasswordSetupList(loadPasswordSetupList().filter(u => u !== key));
+}
+
+/** Uses a single-use recovery code (from support or saved by the owner) through the server only. */
+export async function recoverAccountWithCode(rawCode: string): Promise<PlayerProfile> {
+  const code = (rawCode || '').trim();
+  if (!code.startsWith('FTS-REC.')) {
+    throw new Error('رمز الاستعادة غير صحيح، تأكد من نسخه كاملاً كما وصلك من الدعم.');
+  }
+  let res: Response;
+  try {
+    // plain fetch: never attach another account's stored session to a recovery request
+    res = await globalThis.fetch(resolveApiUrl('/api/auth/recover'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recoveryCode: code })
+    });
+  } catch {
+    throw new Error('تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مرة أخرى.');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success || !data?.user) {
+    throw new Error(data?.error || 'تعذر استعادة الحساب بهذا الرمز.');
+  }
+  const token = data.authToken || data.user.authToken;
+  if (token && data.user.username) saveStoredAuthToken(data.user.username, token);
+  if (data.mustSetPassword === true && data.user.username) markPasswordSetupRequired(data.user.username);
+  return saveUserToLocalMap({ ...data.user, authToken: token });
+}
+
+/** Sets the first trusted password of a recovered imported account. */
+export async function setNewPasswordAfterRecovery(username: string, newPassword: string): Promise<PlayerProfile> {
+  const cleanUsername = normalizeUsernameKey(username);
+  const pw = typeof newPassword === 'string' ? newPassword : '';
+  if (pw.trim().length < 6) {
+    throw new Error('كلمة المرور يجب ألا تقل عن 6 خانات.');
+  }
+  const token = getStoredAuthToken(cleanUsername);
+  if (!token) {
+    throw new Error('انتهت الجلسة، سجّل الدخول مرة أخرى عبر Apple أو رمز الاستعادة.');
+  }
+  let res: Response;
+  try {
+    res = await apiFetch('/api/auth/set-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'x-auth-token': token },
+      body: JSON.stringify({ username: cleanUsername, newPassword: pw })
+    });
+  } catch {
+    throw new Error('تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مرة أخرى.');
+  }
+  const data = await res.json().catch(() => null);
+  if (res.status === 409 && data?.code === 'PASSWORD_SET_NOT_REQUIRED') {
+    clearPasswordSetupRequired(cleanUsername);
+    throw new Error('تم تعيين كلمة المرور لهذا الحساب مسبقاً.');
+  }
+  if (!res.ok || !data?.success || !data?.user) {
+    throw new Error(data?.error || 'تعذر حفظ كلمة المرور الجديدة.');
+  }
+  clearPasswordSetupRequired(cleanUsername);
+  const newToken = data.authToken || data.user.authToken || token;
+  saveStoredAuthToken(cleanUsername, newToken);
+  saveLocalPasswordHash(cleanUsername, hashPassword(cleanUsername, pw));
+  return saveUserToLocalMap({ ...data.user, authToken: newToken });
 }
 
 // ============================================================================
@@ -1419,6 +1528,7 @@ export type UsernameLoginResult =
   | { status: 'SUCCESS'; profile: PlayerProfile }
   | { status: 'UNREGISTERED' }
   | { status: 'WRONG_PASSWORD'; message: string }
+  | { status: 'RECOVERY_REQUIRED'; message: string }
   | { status: 'SERVER_UNREACHABLE'; message: string };
 
 export async function loginWithUsernameAndPassword(
@@ -1463,6 +1573,13 @@ export async function loginWithUsernameAndPassword(
           return {
             status: 'SUCCESS',
             profile: saveUserToLocalMap(userWithToken)
+          };
+        }
+        if (res.status === 403 && data?.code === 'ACCOUNT_RECOVERY_REQUIRED') {
+          // Imported account whose old password cannot be trusted: no local/offline fallback may log it in
+          return {
+            status: 'RECOVERY_REQUIRED',
+            message: data?.error || 'هذا الحساب يحتاج استعادة موثقة قبل الدخول بكلمة المرور.'
           };
         }
         if (res.status === 404) {
@@ -2005,6 +2122,11 @@ export async function restoreAccountFromRecoveryInput(
   const trimmed = rawInput.trim();
   if (!trimmed) {
     throw new Error('يرجى إدخال رمز الاستعادة أو اسم المستخدم');
+  }
+
+  // Signed server codes are verified by the server only (no offline decoding)
+  if (trimmed.startsWith('FTS-REC.')) {
+    return recoverAccountWithCode(trimmed);
   }
 
   // First try server-verified recovery endpoint (/api/auth/recover)
