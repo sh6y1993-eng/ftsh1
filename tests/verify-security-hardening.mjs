@@ -5,7 +5,8 @@
  * attacker-controlled `profiles` rows (the production table was publicly writable), then checks:
  *   - the server mirror never receives password hashes or e-mails
  *   - existing server accounts are never modified from the mirror (progress / e-mail)
- *   - cloud-only imports get clamped balances and only well-formed password hashes
+ *   - cloud-only imports get safely capped balances; over-limit source values are retained for server-side review
+ *   - private import-review metadata is never returned to clients
  *   - pass-the-hash with a leaked `fts_pw_` hash is refused, the real password still works
  *   - rooms are never recreated from `room_cache_*` rows (room injection)
  *   - `/api/hints/use` ignores a client-reported hint balance
@@ -165,6 +166,8 @@ try {
     { id: 'usr_evil', username: 'cloud_evil_sec', coins: 999999, hints_remaining: 9999, password_hash: 'plaintext123', level: 1, xp: 0 },
     // a genuine legacy cloud-only account (old client hash)
     { id: 'usr_legacy', username: LEGACY, coins: 1500, hints_remaining: 12, password_hash: legacyHash, level: 2, xp: 300 },
+    // over-limit balance: keep capped spendable values and retain source figures only for server review
+    { id: 'usr_review', username: 'cloud_review_sec', coins: 45000, hints_remaining: 75, password_hash: legacyClientHash('cloud_review_sec', 'ReviewPass#77'), level: 2, xp: 300 },
     // injected room
     { id: 'room_cache_injct', username: 'room_cache_injct', completed_levels: { __room: { code: 'INJCT', state: 'PLAYING', players: { p1: { id: 'p1', username: REAL } }, words: ['قط'], wordPlacements: [] } } }
   ];
@@ -184,7 +187,11 @@ try {
   check('Existing account e-mail NOT replaced from the mirror', realAfter.email !== 'attacker@evil.test', `email=${realAfter.email}`);
 
   const evilLogin = await call('/api/auth/login', 'POST', { username: 'cloud_evil_sec', password: 'plaintext123' });
-  check('Malformed mirror password hash cannot be used to log in', evilLogin.status === 401, `status=${evilLogin.status}`);
+  check(
+    'Malformed mirror password hash cannot be used to log in (account sent to verified recovery)',
+    evilLogin.status === 403 && evilLogin.data?.code === 'ACCOUNT_RECOVERY_REQUIRED' && !evilLogin.data?.authToken,
+    `status=${evilLogin.status} code=${evilLogin.data?.code}`
+  );
 
   const pth = await call('/api/auth/login', 'POST', { username: LEGACY, password: legacyHash });
   check('Pass-the-hash with a leaked fts_pw_ hash is refused', pth.status === 401, `status=${pth.status}`);
@@ -200,6 +207,23 @@ try {
   );
   const legacyRelogin = await call('/api/auth/login', 'POST', { username: LEGACY, password: LEGACY_PW });
   check('Legacy password upgraded transparently (second login works)', legacyRelogin.status === 200);
+
+  const REVIEW_PW = 'ReviewPass#77';
+  const reviewLogin = await call('/api/auth/login', 'POST', { username: 'cloud_review_sec', password: REVIEW_PW });
+  const reviewUser = reviewLogin.data?.user || {};
+  check(
+    'Over-limit imported balances remain capped for spending',
+    reviewLogin.status === 200 && reviewUser.coins === 20000 && reviewUser.hintsRemaining === 50,
+    `status=${reviewLogin.status} coins=${reviewUser.coins} hints=${reviewUser.hintsRemaining}`
+  );
+  check(
+    'Private balance/credential review metadata is never returned to clients',
+    !JSON.stringify(reviewLogin.data).includes('45000') &&
+      !JSON.stringify(reviewLogin.data).includes('reportedCoins') &&
+      !JSON.stringify(reviewLogin.data).includes('credentialReviewRequired') &&
+      !JSON.stringify(reviewLogin.data).includes('importedBalanceReview'),
+    'response contains no review metadata'
+  );
 
   // evil account balances (read through a fresh registration-independent path: the leaderboard/profile is public-safe)
   const pub = await call('/api/users');
