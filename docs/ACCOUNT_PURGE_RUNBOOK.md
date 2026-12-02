@@ -20,14 +20,15 @@
 ADMIN=$(curl -s -X POST localhost:$PORT/api/admin/login -H 'Content-Type: application/json' \
   -d "{\"secret\":\"$FATTESHHA_ADMIN_SECRET\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).adminToken')
 
-# 2) المعاينة (لا تحذف شيئاً)
+# 2) المعاينة (لا تحذف شيئاً) — المجلد يُنشأ أولاً حتى لا يفشل حفظ الملف
+mkdir -p /var/data/purge
 curl -s -X POST localhost:$PORT/api/admin/accounts/purge/plan -H "x-admin-token: $ADMIN" -H 'Content-Type: application/json' \
   -d '{"protected":[{"username":"hodini","id":"usr_1795970499728_486"}],"excluded":["seham","apple_0004959bbb4010567e"]}' \
   > /var/data/purge/last-plan.json
-node -e 'const p=JSON.parse(require("fs").readFileSync("/var/data/purge/last-plan.json","utf8")); if(!p.success){console.log(p);process.exit(1)} console.log(JSON.stringify({planId:p.plan.planId,counts:p.plan.counts,serverKeep:p.plan.server.keep,supabaseKeep:p.plan.supabase.keep,authManual:p.plan.auth.manual.length},null,1))'
+node -e 'const p=JSON.parse(require("fs").readFileSync("/var/data/purge/last-plan.json","utf8")); if(!p.success){console.log(p);process.exit(1)} console.log(JSON.stringify({planId:p.plan.planId,counts:p.plan.counts,excludedNotFound:p.plan.excludedNotFound,serverKeep:p.plan.server.keep,supabaseKeep:p.plan.supabase.keep,authManual:p.plan.auth.manual.length},null,1))'
 PLAN=$(node -pe 'JSON.parse(require("fs").readFileSync("/var/data/purge/last-plan.json","utf8")).plan.planId')
 ```
-راجع الأعداد وقائمة المحفوظات، ثم:
+راجع الأعداد وقائمة المحفوظات. إذا ظهر اسم في `excludedNotFound` فهو غير موجود (ربما خطأ كتابة): صحّحه وأعد المعاينة. الخطة صالحة 24 ساعة فقط، ثم:
 
 ```bash
 # 3) مرحلة الخادم
@@ -48,6 +49,13 @@ curl -s -X POST localhost:$PORT/api/admin/accounts/purge/execute -H "x-admin-tok
 - أي حساب في الخطة تغيّر معرّفه بعد المعاينة (اسم أعيد تسجيله).
 - صف في Supabase أصبح يحتوي بيانات hodini.
 - ترتيب المراحل غير صحيح أو كلمة التأكيد خاطئة.
+- ملف الخطة تم تعديله بعد إنشائه (توقيع غير مطابق)، أو مضى عليه أكثر من 24 ساعة.
+- تعذرت الكتابة في `journal.jsonl` (لا تنفيذ بدون سجل).
+
+## حالات تُتخطّى وتُذكر في النتيجة
+- `liveSincePlan`: اسم كان سحابياً فقط وقت المعاينة ثم سُجّل كحساب حي بعدها — لا توضع عليه علامة حذف.
+- `liveAccountRows`: صف Supabase لاسم أصبح حساباً حياً — يبقى كما هو.
+- `failed` في مرحلة Supabase: صف لم يُحذف فعلاً (يُتحقق من عدد الصفوف المحذوفة). أعد تشغيل المرحلة نفسها.
 
 ## بعد التنفيذ
 - إعادة تشغيل الخادم (Manual Deploy أو Restart) والتأكد أن عدد الحسابات = hodini (+ المستثنون).
