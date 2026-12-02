@@ -50,8 +50,10 @@ import {
   logoutCurrentAccount,
   apiFetch,
   purgeLocalAccountData,
-  ACCOUNT_NOT_FOUND_EVENT
+  ACCOUNT_NOT_FOUND_EVENT,
+  isPasswordSetupRequired
 } from './services/supabaseClient';
+import { SetNewPasswordDialog } from './components/SetNewPasswordDialog';
 import {
   publishFriendsSnapshot,
   publishFriendRequestEvent,
@@ -73,6 +75,8 @@ export default function App() {
     return 'SPLASH';
   });
   const [activeProfile, setActiveProfile] = useState<PlayerProfile | null>(null);
+  // "لاحقاً" hides the new-password prompt for this run only; it comes back on the next launch until set.
+  const [passwordPromptDismissedFor, setPasswordPromptDismissedFor] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<Category>(CATEGORIES[0]);
   const [selectedLevelInfo, setSelectedLevelInfo] = useState<LevelInfo>(getLevelConfig(CATEGORIES[0].id, 1));
 
@@ -871,6 +875,19 @@ export default function App() {
             tvMode={tvMode}
           />
         )}
+
+        {activeProfile?.username &&
+          passwordPromptDismissedFor !== activeProfile.username &&
+          isPasswordSetupRequired(activeProfile.username) && (
+            <SetNewPasswordDialog
+              username={activeProfile.username}
+              onDone={user => {
+                setPasswordPromptDismissedFor(user.username);
+                handleSelectActiveProfile(user);
+              }}
+              onLater={() => setPasswordPromptDismissedFor(activeProfile.username)}
+            />
+          )}
 
         {currentScreen === 'AUTH' && (
           <AuthScreen

@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { PlayerReport, ReportStatus } from '../types/game';
 import { apiFetch } from '../services/supabaseClient';
+import { ImportedAccountReviewsPanel } from '../components/ImportedAccountReviewsPanel';
 import {
   ShieldCheck,
   ArrowRight,
@@ -21,6 +22,7 @@ interface AdminModerationScreenProps {
 interface AdminAuditEntry {
   id: string;
   reportId?: string;
+  targetUsername?: string;
   action: string;
   note?: string;
   at?: string;
@@ -365,6 +367,8 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
             )}
           </div>
 
+          <ImportedAccountReviewsPanel adminToken={adminToken} onAction={() => fetchReports(adminToken)} />
+
           {/* Audit Log */}
           {auditLog.length > 0 && (
             <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
@@ -379,7 +383,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
                     className="text-[11px] text-slate-400 flex items-center justify-between gap-2 bg-slate-950 px-3 py-2 rounded-xl border border-slate-800/80"
                   >
                     <span className="font-mono text-slate-300">
-                      [{entry.action}] {entry.reportId}
+                      [{entry.action}] {entry.reportId || entry.targetUsername}
                       {entry.note ? ` — ${entry.note}` : ''}
                     </span>
                     <span className="flex items-center gap-1 shrink-0">
