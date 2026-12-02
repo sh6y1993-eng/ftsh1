@@ -611,6 +611,21 @@ export function requireVerifiedRequestUser(
 }
 
 /**
+ * HMAC-SHA256 (server auth secret) over a domain-separated string, for server-only integrity checks
+ * such as admin purge plans stored on disk.
+ */
+export function signServerIntegrity(domain: string, data: string): string {
+  return crypto.createHmac('sha256', requireInitializedAuthSecret()).update(`${domain}.${data}`).digest('base64url');
+}
+
+export function verifyServerIntegrity(domain: string, data: string, signature: unknown): boolean {
+  if (typeof signature !== 'string' || !signature) return false;
+  const expected = Buffer.from(signServerIntegrity(domain, data), 'utf-8');
+  const given = Buffer.from(signature, 'utf-8');
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+}
+
+/**
  * Single-use signed account recovery token generator & verifier.
  */
 export function createSignedRecoveryCode(username: string, userId: string): {

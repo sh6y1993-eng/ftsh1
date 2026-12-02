@@ -52,6 +52,8 @@ import {
   verifyAndUpgradePassword,
   sanitizeUserForClient,
   createSignedRecoveryCode,
+  signServerIntegrity,
+  verifyServerIntegrity,
   verifySignedRecoveryCode,
   signRealtimeEvent,
   verifyRealtimeEventSignature,
@@ -3331,13 +3333,18 @@ app.post('/api/admin/login', (req, res) => {
 interface PurgeTarget { username: string; id: string }
 interface PurgePlan {
   planId: string;
+  /** HMAC(server secret, planId): a plan file edited on disk is refused. */
+  signature?: string;
   createdAt: string;
+  /** Excluded names that match no server account and no Supabase row (typo check for the operator). */
+  excludedNotFound?: string[];
   protectedAccounts: { username: string; id: string; fingerprint: string }[];
   excludedUsernames: string[];
   server: { delete: PurgeTarget[]; keep: { username: string; reason: string }[] };
   supabase: {
     available: boolean;
-    delete: { id: string; username: string; kind: string }[];
+    /** rawUsername: the username exactly as stored in Supabase (it may not be normalised). */
+    delete: { id: string; username: string; rawUsername?: string; kind: string }[];
     keep: { id: string; username: string; reason: string }[];
   };
   auth: { available: boolean; delete: PurgeTarget[]; manual: { id: string; reason: string }[] };
@@ -3360,19 +3367,44 @@ function canonicalJson(v: any): any {
 function recordFingerprint(v: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(canonicalJson(v))).digest('hex');
 }
-function purgeJournal(entry: Record<string, unknown>) {
+/** Appends to the purge journal; returns false when the entry could not be written (callers stop). */
+function purgeJournal(entry: Record<string, unknown>): boolean {
   try {
     if (!fs.existsSync(PURGE_DIR)) fs.mkdirSync(PURGE_DIR, { recursive: true });
     fs.appendFileSync(path.join(PURGE_DIR, 'journal.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
+    return true;
   } catch (err) {
     console.warn('[PURGE] journal write failed:', (err as Error).message);
+    return false;
   }
 }
-function loadPurgePlan(planId: string): PurgePlan | null {
-  if (!/^[0-9a-f]{64}$/.test(planId || '')) return null;
+const PURGE_PLAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const PURGE_PLAN_DOMAIN = 'FTS-PURGE-PLAN';
+function purgePlanBody(plan: PurgePlan): Record<string, unknown> {
+  const { planId: _id, signature: _sig, ...body } = plan;
+  return body;
+}
+type LoadedPlan = { plan?: PurgePlan; error?: string; status?: number };
+function loadPurgePlan(planId: string): LoadedPlan {
+  if (!/^[0-9a-f]{64}$/.test(planId || '')) return { status: 404, error: 'الخطة غير موجودة، أعد إنشاء المعاينة' };
   const file = path.join(PURGE_DIR, `plan-${planId}.json`);
-  if (!fs.existsSync(file)) return null;
-  return JSON.parse(fs.readFileSync(file, 'utf-8')) as PurgePlan;
+  if (!fs.existsSync(file)) return { status: 404, error: 'الخطة غير موجودة، أعد إنشاء المعاينة' };
+  let plan: PurgePlan;
+  try {
+    plan = JSON.parse(fs.readFileSync(file, 'utf-8')) as PurgePlan;
+  } catch {
+    return { status: 409, error: 'ملف الخطة تالف، أعد إنشاء المعاينة' };
+  }
+  // integrity: the id is the hash of the content and is signed with the server secret
+  const contentId = crypto.createHash('sha256').update(JSON.stringify(canonicalJson(purgePlanBody(plan)))).digest('hex');
+  if (plan.planId !== planId || contentId !== planId || !verifyServerIntegrity(PURGE_PLAN_DOMAIN, planId, plan.signature)) {
+    return { status: 409, error: 'ملف الخطة تم تعديله بعد إنشائه، تم الرفض. أعد إنشاء المعاينة' };
+  }
+  const age = Date.now() - new Date(plan.createdAt).getTime();
+  if (!Number.isFinite(age) || age < 0 || age > PURGE_PLAN_MAX_AGE_MS) {
+    return { status: 410, error: 'انتهت صلاحية الخطة (24 ساعة)، أعد إنشاء المعاينة' };
+  }
+  return { plan };
 }
 function loadPurgeState(planId: string): PurgeState {
   if (purgeStates.has(planId)) return purgeStates.get(planId)!;
@@ -3386,10 +3418,9 @@ function savePurgeState(planId: string, st: PurgeState) {
   atomicWriteJsonFile(path.join(PURGE_DIR, `state-${planId}.json`), st);
 }
 function supabaseServiceHeaders(extra?: Record<string, string>) {
-  const headers = buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY, extra);
-  // The Auth admin API needs the service key as bearer token too
-  if (!headers.Authorization && SERVER_SUPABASE_SERVICE_KEY) headers.Authorization = `Bearer ${SERVER_SUPABASE_SERVICE_KEY}`;
-  return headers;
+  // Same rule as every other server call: a legacy JWT service key also goes in Authorization; an opaque
+  // `sb_secret_` key goes ONLY in `apikey` (it is not a JWT and must not be sent as a bearer token).
+  return buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY, extra);
 }
 async function fetchAllProfilesRows(): Promise<any[] | null> {
   if (!SERVER_SUPABASE_URL || !SERVER_SUPABASE_SERVICE_KEY) return null;
@@ -3459,14 +3490,15 @@ async function buildPurgePlan(
   const sbKeep: PurgePlan['supabase']['keep'] = [];
   for (const row of rows || []) {
     const id = String(row?.id ?? '');
-    const username = normalizeUsername(String(row?.username ?? ''));
+    const rawUsername = String(row?.username ?? '');
+    const username = normalizeUsername(rawUsername);
     const kind = username.startsWith('room_cache_') ? 'room_cache' : username.startsWith('social_cache_') ? 'social_cache' : 'player';
     if (!username) sbKeep.push({ id, username, reason: 'no_username' });
     else if (protectedNames.has(username) || protectedIds.has(id)) sbKeep.push({ id, username, reason: 'protected' });
     else if (rowMentions(row, needles)) sbKeep.push({ id, username, reason: 'contains_protected_data' });
     else if (excluded.has(username)) sbKeep.push({ id, username, reason: 'excluded_for_review' });
     else if (username === 'room_cache_kwt55') sbKeep.push({ id, username, reason: 'builtin_room' });
-    else sbDelete.push({ id, username, kind });
+    else sbDelete.push({ id, username, rawUsername, kind });
   }
   const sbDeletePlayerIds = new Set(sbDelete.filter(r => r.kind === 'player').map(r => r.id));
 
@@ -3483,6 +3515,10 @@ async function buildPurgePlan(
     else authManual.push({ id: au.id, reason: 'linked_profile_kept' });
   }
 
+  const excludedNotFound = Array.from(excluded).filter(
+    name => !prodDb.users[name] && !(rows || []).some(r => normalizeUsername(String(r?.username ?? '')) === name)
+  );
+
   const tombstones = Array.from(
     new Set([...serverDelete.map(t => t.username), ...sbDelete.filter(r => r.kind === 'player').map(r => r.username)])
   ).filter(n => !protectedNames.has(n) && !excluded.has(n));
@@ -3491,6 +3527,7 @@ async function buildPurgePlan(
     createdAt: new Date().toISOString(),
     protectedAccounts,
     excludedUsernames: Array.from(excluded),
+    excludedNotFound,
     server: { delete: serverDelete, keep: serverKeep },
     supabase: { available: rows !== null, delete: sbDelete, keep: sbKeep },
     auth: { available: authUsers !== null, delete: authDelete, manual: authManual },
@@ -3509,10 +3546,16 @@ async function buildPurgePlan(
     }
   };
   const planId = crypto.createHash('sha256').update(JSON.stringify(canonicalJson(body))).digest('hex');
-  const plan: PurgePlan = { planId, ...body };
-  if (!fs.existsSync(PURGE_DIR)) fs.mkdirSync(PURGE_DIR, { recursive: true });
-  atomicWriteJsonFile(path.join(PURGE_DIR, `plan-${planId}.json`), plan);
-  purgeJournal({ stage: 'plan', planId, counts: plan.counts });
+  const plan: PurgePlan = { planId, signature: signServerIntegrity(PURGE_PLAN_DOMAIN, planId), ...body };
+  try {
+    if (!fs.existsSync(PURGE_DIR)) fs.mkdirSync(PURGE_DIR, { recursive: true });
+    atomicWriteJsonFile(path.join(PURGE_DIR, `plan-${planId}.json`), plan);
+  } catch {
+    return { error: 'تعذر حفظ ملف الخطة، تم الإيقاف' };
+  }
+  if (!purgeJournal({ stage: 'plan', planId, counts: plan.counts })) {
+    return { error: 'تعذر الكتابة في سجل العمليات (journal)، تم الإيقاف دون أي تغيير' };
+  }
   return { plan };
 }
 
@@ -3525,7 +3568,7 @@ function verifyProtectedUnchanged(plan: PurgePlan): string | null {
   return null;
 }
 
-function executePurgeServerStage(plan: PurgePlan): { ok: boolean; error?: string; deleted?: number; skipped?: number } {
+function executePurgeServerStage(plan: PurgePlan): { ok: boolean; error?: string; deleted?: number; skipped?: number; liveSincePlan?: string[] } {
   const protErr = verifyProtectedUnchanged(plan);
   if (protErr) return { ok: false, error: protErr };
   const protectedNames = new Set(plan.protectedAccounts.map(p => p.username));
@@ -3548,7 +3591,13 @@ function executePurgeServerStage(plan: PurgePlan): { ok: boolean; error?: string
     toDelete.push(t);
   }
   const targetNames = new Set(toDelete.map(t => t.username));
-  const allTombstones = new Set([...targetNames, ...plan.tombstones.filter(n => !keepNames.has(n))]);
+  // A name planned only as a tombstone (cloud-only at plan time) that now belongs to a live server account
+  // (registered after the plan) is NOT tombstoned: that would lock a real, unplanned account out.
+  const liveSinceplan = plan.tombstones.filter(n => !keepNames.has(n) && !targetNames.has(n) && prodDb.users[n]);
+  const allTombstones = new Set([
+    ...targetNames,
+    ...plan.tombstones.filter(n => !keepNames.has(n) && !liveSinceplan.includes(n))
+  ]);
   const involvesKept = (names: unknown[]) => names.some(n => keepNames.has(normalizeUsername(String(n || ''))));
 
   // 2) apply in memory, then one atomic save
@@ -3617,7 +3666,10 @@ function executePurgeServerStage(plan: PurgePlan): { ok: boolean; error?: string
       if (involvesKept([recipient, inv.fromUsername])) return true;
       return !targetNames.has(normalizeUsername(recipient)) && !targetNames.has(normalizeUsername(inv.fromUsername));
     });
-    if (targetNames.has(recipient) && !keepNames.has(recipient)) delete pendingRoomInvites[recipient];
+    // drop the bucket only when nothing is left in it (invites sent by a kept account stay untouched)
+    if (targetNames.has(recipient) && !keepNames.has(recipient) && pendingRoomInvites[recipient].length === 0) {
+      delete pendingRoomInvites[recipient];
+    }
   }
   for (const name of targetNames) {
     userPresenceSockets.get(name)?.forEach(s => {
@@ -3637,11 +3689,11 @@ function executePurgeServerStage(plan: PurgePlan): { ok: boolean; error?: string
     purgeJournal({ stage: 'server', planId: plan.planId, warning: 'protected fingerprint changed after save' });
     return { ok: false, error: 'تحذير: بصمة حساب محمي تغيّرت بعد الحفظ، راجع السجل' };
   }
-  purgeJournal({ stage: 'server', planId: plan.planId, deleted: toDelete.map(t => t.username), skipped, tombstones: allTombstones.size });
-  return { ok: true, deleted: toDelete.length, skipped };
+  purgeJournal({ stage: 'server', planId: plan.planId, deleted: toDelete.map(t => t.username), skipped, tombstones: allTombstones.size, liveSincePlan: liveSinceplan });
+  return { ok: true, deleted: toDelete.length, skipped, liveSincePlan: liveSinceplan };
 }
 
-async function executePurgeSupabaseStage(plan: PurgePlan): Promise<{ ok: boolean; error?: string; deleted?: number; skipped?: number; failed?: string[] }> {
+async function executePurgeSupabaseStage(plan: PurgePlan): Promise<{ ok: boolean; error?: string; deleted?: number; skipped?: number; failed?: string[]; liveAccountRows?: string[] }> {
   if (!SERVER_SUPABASE_URL || !SERVER_SUPABASE_SERVICE_KEY) return { ok: false, error: 'مفتاح خدمة Supabase غير مضبوط' };
   const protErr = verifyProtectedUnchanged(plan);
   if (protErr) return { ok: false, error: protErr };
@@ -3651,31 +3703,48 @@ async function executePurgeSupabaseStage(plan: PurgePlan): Promise<{ ok: boolean
   const needles = [...protectedNames, ...plan.protectedAccounts.map(p => p.id)];
   const protectedRowsBefore = rows.filter(r => protectedNames.includes(normalizeUsername(r?.username))).map(r => recordFingerprint(r));
   // validate every planned row against the current data first
-  const work: { id: string; username: string }[] = [];
+  const work: { id: string; username: string; rawUsername: string }[] = [];
+  const liveAccountRows: string[] = [];
   let skipped = 0;
   for (const t of plan.supabase.delete) {
-    const row = rows.find(r => String(r?.id) === t.id && normalizeUsername(String(r?.username)) === t.username);
+    const raw = t.rawUsername ?? t.username;
+    const row = rows.find(r => String(r?.id) === t.id && String(r?.username) === raw);
     if (!row) {
       skipped++;
       continue;
     }
     if (rowMentions(row, needles)) return { ok: false, error: `الصف ${t.username} أصبح يحتوي بيانات حساب محمي، تم إيقاف المرحلة` };
-    work.push(t);
+    // the name now belongs to a live game-server account (registered after the plan): leave its row alone
+    if (t.kind === 'player' && prodDb.users[t.username]) {
+      liveAccountRows.push(t.username);
+      continue;
+    }
+    work.push({ id: t.id, username: t.username, rawUsername: raw });
+  }
+  if (!purgeJournal({ stage: 'supabase', planId: plan.planId, start: true, rows: work.length })) {
+    return { ok: false, error: 'تعذر الكتابة في سجل العمليات (journal)، لم يُحذف أي صف' };
   }
   const failed: string[] = [];
   let deleted = 0;
   for (const t of work) {
+    let ok = false;
+    let status = 0;
     try {
+      // filter on the username exactly as stored and ask for the deleted rows back: success = exactly one row
       const res = await fetch(
-        `${SERVER_SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(t.id)}&username=eq.${encodeURIComponent(t.username)}`,
-        { method: 'DELETE', headers: buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY, { Prefer: 'return=minimal' }) }
+        `${SERVER_SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(t.id)}&username=eq.${encodeURIComponent(t.rawUsername)}`,
+        { method: 'DELETE', headers: buildSupabaseRestHeaders(SERVER_SUPABASE_SERVICE_KEY, { Prefer: 'return=representation' }) }
       );
-      if (res.ok) deleted++;
-      else failed.push(t.username);
-      purgeJournal({ stage: 'supabase', planId: plan.planId, username: t.username, id: t.id, ok: res.ok, status: res.status });
+      status = res.status;
+      const body = res.ok ? await res.json().catch(() => null) : null;
+      ok = res.ok && Array.isArray(body) && body.length === 1;
     } catch {
-      failed.push(t.username);
-      purgeJournal({ stage: 'supabase', planId: plan.planId, username: t.username, id: t.id, ok: false });
+      ok = false;
+    }
+    if (ok) deleted++;
+    else failed.push(t.username);
+    if (!purgeJournal({ stage: 'supabase', planId: plan.planId, username: t.username, id: t.id, ok, status })) {
+      return { ok: false, error: 'تعذر الكتابة في سجل العمليات أثناء الحذف، تم الإيقاف. أعد تشغيل المرحلة بعد إصلاح السجل', deleted, skipped, failed };
     }
   }
   const after = await fetchAllProfilesRows();
@@ -3683,7 +3752,14 @@ async function executePurgeSupabaseStage(plan: PurgePlan): Promise<{ ok: boolean
   if (!after || JSON.stringify(protectedRowsBefore) !== JSON.stringify(protectedRowsAfter)) {
     return { ok: false, error: 'تعذر التأكد من سلامة صف الحساب المحمي في Supabase بعد الحذف', deleted, skipped, failed };
   }
-  return { ok: failed.length === 0, deleted, skipped, failed, ...(failed.length ? { error: 'بعض الصفوف لم تُحذف، يمكن إعادة تشغيل المرحلة' } : {}) };
+  return {
+    ok: failed.length === 0,
+    deleted,
+    skipped,
+    failed,
+    liveAccountRows,
+    ...(failed.length ? { error: 'بعض الصفوف لم تُحذف، يمكن إعادة تشغيل المرحلة' } : {})
+  };
 }
 
 async function executePurgeAuthStage(plan: PurgePlan): Promise<{ ok: boolean; error?: string; deleted?: number; skipped?: number; failed?: string[] }> {
@@ -3695,6 +3771,9 @@ async function executePurgeAuthStage(plan: PurgePlan): Promise<{ ok: boolean; er
   const failed: string[] = [];
   let deleted = 0;
   let skipped = 0;
+  if (!purgeJournal({ stage: 'auth', planId: plan.planId, start: true })) {
+    return { ok: false, error: 'تعذر الكتابة في سجل العمليات (journal)، لم يُحذف أي مستخدم' };
+  }
   for (const t of plan.auth.delete) {
     // re-check the chain: never protected, server identity deleted with this exact id, linked profile gone
     const identityDeleted = (prodDb.deletedIdentities || []).some(d => d.id === t.id && normalizeUsername(d.username) === t.username);
@@ -3743,14 +3822,18 @@ app.post('/api/admin/accounts/purge/plan', async (req, res) => {
 app.post('/api/admin/accounts/purge/execute', async (req, res) => {
   if (!requireAdmin(req, res)) return;
   const { planId, stage, confirm } = req.body || {};
-  const plan = loadPurgePlan(String(planId || ''));
-  if (!plan) return res.status(404).json({ success: false, error: 'الخطة غير موجودة، أعد إنشاء المعاينة' });
+  const loaded = loadPurgePlan(String(planId || ''));
+  if (!loaded.plan) return res.status(loaded.status || 404).json({ success: false, error: loaded.error });
+  const plan = loaded.plan;
   const st = loadPurgeState(plan.planId);
   const lockKey = 'admin_account_purge';
   if (!acquireAtomicLock(lockKey)) return res.status(409).json({ success: false, error: 'عملية حذف أخرى قيد التنفيذ' });
   try {
     if (stage === 'server') {
       if (confirm !== 'PURGE-SERVER') return res.status(400).json({ success: false, error: 'التأكيد المطلوب: PURGE-SERVER' });
+      if (!purgeJournal({ stage: 'server', planId: plan.planId, start: true })) {
+        return res.status(503).json({ success: false, stage, error: 'تعذر الكتابة في سجل العمليات (journal)، لم يتغير شيء' });
+      }
       const r = executePurgeServerStage(plan);
       if (r.ok) savePurgeState(plan.planId, { ...st, serverDone: new Date().toISOString() });
       return res.status(r.ok ? 200 : 409).json({ success: r.ok, stage, ...r });
