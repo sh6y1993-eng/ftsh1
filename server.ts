@@ -184,6 +184,13 @@ interface UserRecord {
   appleSub?: string;
   /** Set when a legacy cloud-only account was imported from the Supabase mirror */
   importedFromCloudAt?: string;
+  /** Server-only evidence retained when an imported balance exceeds the safe auto-import limits. */
+  importedBalanceReview?: {
+    reportedCoins?: number;
+    reportedHints?: number;
+    reason: string;
+    flaggedAt: string;
+  };
   claimedSessionIds?: string[];
   processedRequestIds?: string[];
   activeRecoveryNonce?: string;
@@ -1006,6 +1013,24 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
     if (deletedSet.has(clean)) continue;
     const existing = targetState.users[clean];
     if (!existing) {
+      const importedCoins = Number(row.coins);
+      const importedHints = Number(row.hints_remaining);
+      const coinsExceedLimit = Number.isFinite(importedCoins) && importedCoins > DEFAULT_FREE_ACCOUNT_COINS;
+      const hintsExceedLimit = Number.isFinite(importedHints) && importedHints > MAX_IMPORTED_HINTS;
+      const importedBalanceReview =
+        coinsExceedLimit || hintsExceedLimit
+          ? {
+              ...(coinsExceedLimit ? { reportedCoins: Math.floor(importedCoins) } : {}),
+              ...(hintsExceedLimit ? { reportedHints: Math.floor(importedHints) } : {}),
+              reason: 'Imported Supabase balance exceeds the safe automatic import limit; verify against trusted backups or server records before adjustment.',
+              flaggedAt: new Date().toISOString()
+            }
+          : undefined;
+      if (importedBalanceReview) {
+        console.warn(
+          `[SUPABASE IMPORT REVIEW] ${clean}: balance exceeds safe import limits; spendable values were capped and reported values retained server-side for manual verification.`
+        );
+      }
       targetState.users[clean] = ensureUserFields({
         id: row.id || `usr_${clean}`,
         username: clean,
@@ -1018,10 +1043,11 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
         avatar: row.avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
         level: Number(row.level) || 1,
         xp: Number(row.xp) || 0,
-        // Cloud-only (legacy) balances were written by clients and cannot be trusted: clamp them
+        // Untrusted balances are capped for use; over-limit source values are retained only in a server-side review record.
         coins: clampImportedNumber(row.coins, 0, DEFAULT_FREE_ACCOUNT_COINS, 150),
         hintsRemaining: clampImportedNumber(row.hints_remaining, 0, MAX_IMPORTED_HINTS, 5),
         importedFromCloudAt: new Date().toISOString(),
+        ...(importedBalanceReview ? { importedBalanceReview } : {}),
         completedLevels: mergeCompletedLevelsRecord(row.completed_levels, null),
         multiplayerWins: Number(row.multiplayer_wins) || 0,
         multiplayerLosses: Number(row.multiplayer_losses) || 0,
