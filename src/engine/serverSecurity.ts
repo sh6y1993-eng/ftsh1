@@ -474,7 +474,44 @@ export function isLockedAccountUsername(raw?: string | null): boolean {
   return lockedAccountUsernames.has(normalizeUsernameClean(raw || ''));
 }
 
+// ---------------------------------------------------------------------------------------------
+// Sessions are bound to the stable account id, not only to the username.
+// The game server registers a resolver that returns the CURRENT id of a username (or null when no
+// account exists). A token is accepted only if its account still exists AND its userId matches, so:
+//  - tokens of a deleted account stop working immediately, and
+//  - when the name is registered again (new account, new id) the old tokens are still refused.
+// ---------------------------------------------------------------------------------------------
+export type AuthTokenState = 'valid' | 'invalid' | 'account_missing' | 'account_replaced';
+export const ACCOUNT_NOT_FOUND_CODE = 'ACCOUNT_NOT_FOUND';
+
+let tokenAccountResolver: ((username: string) => string | null | undefined) | null = null;
+
+export function setTokenAccountResolver(resolver: ((username: string) => string | null | undefined) | null): void {
+  tokenAccountResolver = resolver;
+}
+
+/** Full check of a session token, including whether it still belongs to an existing account. */
+export function inspectAuthToken(rawToken?: string | null): { state: AuthTokenState; payload: VerifiedTokenPayload | null } {
+  const payload = verifyAuthTokenSignature(rawToken);
+  if (!payload) return { state: 'invalid', payload: null };
+  // Every session must carry the account id it was issued for. A signed token without one (only possible
+  // from very old builds) could otherwise reach a NEW account that re-uses the same name: refuse it.
+  if (!payload.userId || typeof payload.userId !== 'string') return { state: 'invalid', payload: null };
+  if (tokenAccountResolver) {
+    const currentId = tokenAccountResolver(payload.username);
+    if (!currentId) return { state: 'account_missing', payload };
+    if (payload.userId && payload.userId !== currentId) return { state: 'account_replaced', payload };
+  }
+  return { state: 'valid', payload };
+}
+
 export function verifyAuthToken(rawToken?: string | null): VerifiedTokenPayload | null {
+  const inspected = inspectAuthToken(rawToken);
+  return inspected.state === 'valid' ? inspected.payload : null;
+}
+
+/** Signature, expiry and lock checks only (no account lookup). */
+function verifyAuthTokenSignature(rawToken?: string | null): VerifiedTokenPayload | null {
   if (!rawToken || typeof rawToken !== 'string') return null;
   const trimmed = rawToken.replace(/^Bearer\s+/i, '').trim();
   const parts = trimmed.split('.');
@@ -540,7 +577,17 @@ export function requireVerifiedRequestUser(
   targetUsername?: string | null
 ): VerifiedTokenPayload | null {
   const rawToken = extractTokenFromRequest(req);
-  const verified = verifyAuthToken(rawToken);
+  const inspected = inspectAuthToken(rawToken);
+  if (inspected.state === 'account_missing' || inspected.state === 'account_replaced') {
+    // The session belongs to an account that was deleted (or whose name now belongs to a new account)
+    res.status(401).json({
+      success: false,
+      code: ACCOUNT_NOT_FOUND_CODE,
+      error: 'هذا الحساب لم يعد موجوداً. يرجى تسجيل الدخول أو إنشاء حساب جديد.'
+    });
+    return null;
+  }
+  const verified = inspected.state === 'valid' ? inspected.payload : null;
   if (!verified) {
     res.status(401).json({
       success: false,
@@ -561,6 +608,21 @@ export function requireVerifiedRequestUser(
   }
 
   return verified;
+}
+
+/**
+ * HMAC-SHA256 (server auth secret) over a domain-separated string, for server-only integrity checks
+ * such as admin purge plans stored on disk.
+ */
+export function signServerIntegrity(domain: string, data: string): string {
+  return crypto.createHmac('sha256', requireInitializedAuthSecret()).update(`${domain}.${data}`).digest('base64url');
+}
+
+export function verifyServerIntegrity(domain: string, data: string, signature: unknown): boolean {
+  if (typeof signature !== 'string' || !signature) return false;
+  const expected = Buffer.from(signServerIntegrity(domain, data), 'utf-8');
+  const given = Buffer.from(signature, 'utf-8');
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given);
 }
 
 /**
