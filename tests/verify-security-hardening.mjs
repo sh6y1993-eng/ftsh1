@@ -187,7 +187,11 @@ try {
   check('Existing account e-mail NOT replaced from the mirror', realAfter.email !== 'attacker@evil.test', `email=${realAfter.email}`);
 
   const evilLogin = await call('/api/auth/login', 'POST', { username: 'cloud_evil_sec', password: 'plaintext123' });
-  check('Malformed mirror password hash cannot be used to log in', evilLogin.status === 401, `status=${evilLogin.status}`);
+  check(
+    'Malformed mirror password hash cannot be used to log in (account sent to verified recovery)',
+    evilLogin.status === 403 && evilLogin.data?.code === 'ACCOUNT_RECOVERY_REQUIRED' && !evilLogin.data?.authToken,
+    `status=${evilLogin.status} code=${evilLogin.data?.code}`
+  );
 
   const pth = await call('/api/auth/login', 'POST', { username: LEGACY, password: legacyHash });
   check('Pass-the-hash with a leaked fts_pw_ hash is refused', pth.status === 401, `status=${pth.status}`);

@@ -190,12 +190,22 @@ interface UserRecord {
     reportedHints?: number;
     reason: string;
     flaggedAt: string;
+    /** Set once an admin approves or rejects the reported balance; a resolved review is never re-applied. */
+    resolution?: {
+      decision: 'approved' | 'rejected';
+      resolvedAt: string;
+      note: string;
+      coinsAdded: number;
+      hintsAdded: number;
+    };
   };
   /** Imported account needs a verified password-reset/recovery flow because its mirror hash was unsafe. */
   credentialReviewRequired?: boolean;
   claimedSessionIds?: string[];
   processedRequestIds?: string[];
   activeRecoveryNonce?: string;
+  /** Expiry (ms) of an admin-issued recovery code; owner-generated codes do not carry one. */
+  activeRecoveryExpiresAt?: number;
   usedRecoveryNonces?: string[];
   dailyChallenges?: ServerDailyChallengesState;
   dailyStreak?: ServerDailyStreakState;
@@ -2328,6 +2338,15 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(403).json({ error: 'هذا الحساب موقوف. تواصل مع الدعم.', code: 'ACCOUNT_LOCKED' });
   }
 
+  // Imported accounts whose mirror password could not be trusted have an unusable random hash: no password
+  // can log in. Say so clearly instead of "wrong password" so the owner uses Apple or the support recovery.
+  if (user.credentialReviewRequired) {
+    return res.status(403).json({
+      error: 'هذا الحساب يحتاج استعادة موثقة قبل الدخول بكلمة المرور. سجّل الدخول عبر Apple إن كان مربوطاً، أو تواصل مع الدعم.',
+      code: 'ACCOUNT_RECOVERY_REQUIRED'
+    });
+  }
+
   const verification = verifyAndUpgradePassword(user, password);
   if (!verification.valid) {
     return res.status(401).json({ error: 'كلمة المرور غير صحيحة' });
@@ -2542,6 +2561,12 @@ app.post('/api/auth/recover', (req, res) => {
   }
   ensureUserFields(user);
 
+  // The code is bound to the exact account it was issued for: a later account that reuses the username
+  // (after deletion) has a different id and is never reached by an old code.
+  if (user.id !== verifiedRec.userId) {
+    return res.status(403).json({ error: 'رمز الاستعادة لا يخص هذا الحساب' });
+  }
+
   if (
     user.usedRecoveryNonces?.includes(verifiedRec.nonce) ||
     user.activeRecoveryNonce !== verifiedRec.nonce
@@ -2551,16 +2576,56 @@ app.post('/api/auth/recover', (req, res) => {
     });
   }
 
+  if (typeof user.activeRecoveryExpiresAt === 'number' && Date.now() > user.activeRecoveryExpiresAt) {
+    user.activeRecoveryNonce = undefined;
+    user.activeRecoveryExpiresAt = undefined;
+    saveDatabase(db);
+    return res.status(410).json({ error: 'انتهت صلاحية رمز الاستعادة. تواصل مع الدعم لإصدار رمز جديد.', code: 'RECOVERY_CODE_EXPIRED' });
+  }
+
   user.usedRecoveryNonces!.push(verifiedRec.nonce);
   user.activeRecoveryNonce = undefined;
+  user.activeRecoveryExpiresAt = undefined;
   saveDatabase(db);
 
   const authToken = createAuthToken(user.username, user.id);
   res.json({
     success: true,
     authToken,
+    mustSetPassword: Boolean(user.credentialReviewRequired),
     user: sanitizeUserForClient(user, authToken)
   });
+});
+
+// Set a new password on an imported account whose mirror password was untrusted. Only reachable with a
+// verified session, which for such an account can come only from Apple (bound sub) or a recovery code
+// issued after support verified ownership. Clears the review flag. Not a general password-change route.
+app.post('/api/auth/set-password', (req, res) => {
+  const { username, newPassword } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = db.users[verified.username];
+  if (!user || user.id !== verified.userId) {
+    return res.status(404).json({ error: 'المستخدم غير موجود' });
+  }
+  if (!user.credentialReviewRequired) {
+    return res.status(409).json({ error: 'هذا الحساب لا يحتاج تعيين كلمة مرور جديدة', code: 'PASSWORD_SET_NOT_REQUIRED' });
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+    return res.status(400).json({ error: 'يرجى إدخال كلمة مرور لا تقل عن 6 خانات' });
+  }
+  if (/^fts_pw_[0-9a-f]{16}$/.test(newPassword.trim())) {
+    return res.status(400).json({ error: 'كلمة المرور غير صالحة' });
+  }
+  user.passwordHash = hashPasswordScrypt(newPassword);
+  user.credentialReviewRequired = undefined;
+  ensureUserFields(user);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  const authToken = createAuthToken(user.username, user.id);
+  res.json({ success: true, authToken, user: sanitizeUserForClient(user, authToken) });
 });
 
 // Sign in with Apple (Apple App Store Guideline 4.8 - Real Cryptographic JWKS Signature Verification):
@@ -2633,6 +2698,8 @@ app.post('/api/auth/apple', async (req, res) => {
       success: true,
       provider: 'apple',
       authToken,
+      // An imported account whose mirror password was untrusted can set a new one now (Apple proved ownership).
+      mustSetPassword: Boolean(existingUser.credentialReviewRequired),
       user: sanitizeUserForClient(existingUser, authToken)
     });
   }
@@ -3261,6 +3328,136 @@ const handleAdminReportStatusUpdate = (req: express.Request, res: express.Respon
 
 app.patch('/api/admin/reports/:id/status', handleAdminReportStatusUpdate);
 app.post('/api/admin/reports/:id/status', handleAdminReportStatusUpdate);
+
+// ---------------------------------------------------------------- imported-account reviews (admin only)
+// Accounts imported from the Supabase mirror can carry a capped balance (importedBalanceReview) or an
+// untrusted password (credentialReviewRequired). Nothing here runs automatically: every action needs an
+// admin session, the exact username + account id, and a note, and is written to the admin audit log
+// (never the recovery code itself).
+const ADMIN_RECOVERY_CODE_TTL_MS = 72 * 60 * 60 * 1000;
+
+function requireAdminSessionOrReply(req: express.Request, res: express.Response): boolean {
+  if (!verifyAdminSessionToken(extractAdminTokenFromRequest(req))) {
+    res.status(401).json({ success: false, error: 'غير مصرح بالوصول إلى لوحة الإشراف' });
+    return false;
+  }
+  return true;
+}
+
+function findReviewTarget(
+  res: express.Response,
+  body: any
+): { user: UserRecord; note: string } | null {
+  const username = normalizeUsername(String(body?.username || ''));
+  const userId = typeof body?.userId === 'string' ? body.userId : '';
+  const note = typeof body?.note === 'string' ? body.note.trim() : '';
+  const user = username ? db.users[username] : undefined;
+  if (!user || !userId || user.id !== userId) {
+    res.status(404).json({ success: false, error: 'الحساب غير موجود أو المعرّف لا يطابق' });
+    return null;
+  }
+  if (note.length < 10) {
+    res.status(400).json({ success: false, error: 'يجب كتابة ملاحظة توضح دليل الملكية أو سبب القرار (10 أحرف على الأقل)' });
+    return null;
+  }
+  return { user, note: note.slice(0, 500) };
+}
+
+function appendAdminAudit(action: string, user: UserRecord, note: string) {
+  if (!Array.isArray(db.adminAuditLog)) db.adminAuditLog = [];
+  const at = new Date().toISOString();
+  db.adminAuditLog.unshift({
+    id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    action,
+    targetUsername: user.username,
+    note: `[${user.id}] ${note}`,
+    at,
+    createdAt: Date.now()
+  });
+  db.adminAuditLog = db.adminAuditLog.slice(0, 200);
+}
+
+app.get('/api/admin/accounts/reviews', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const accounts = Object.values(db.users)
+    .filter(u => u.credentialReviewRequired || (u.importedBalanceReview && !u.importedBalanceReview.resolution))
+    .map(u => ({
+      username: u.username,
+      userId: u.id,
+      importedFromCloudAt: u.importedFromCloudAt,
+      credentialReviewRequired: Boolean(u.credentialReviewRequired),
+      hasAppleLink: Boolean(u.appleSub) || String(u.id).startsWith('usr_apple_'),
+      coins: u.coins,
+      hintsRemaining: u.hintsRemaining,
+      balanceReview: u.importedBalanceReview && !u.importedBalanceReview.resolution ? u.importedBalanceReview : null
+    }));
+  res.json({ success: true, accounts });
+});
+
+// Support path for an imported account with an untrusted password and no Apple link: after ownership was
+// proven OUTSIDE the app (support compares independent evidence), issue a single-use code that expires.
+app.post('/api/admin/accounts/recovery-code', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const target = findReviewTarget(res, req.body);
+  if (!target) return;
+  const { user, note } = target;
+  if (!user.credentialReviewRequired) {
+    return res.status(409).json({
+      success: false,
+      code: 'RECOVERY_NOT_ALLOWED',
+      error: 'إصدار رمز الاستعادة من الإدارة متاح فقط للحسابات المستوردة التي تحتاج مراجعة كلمة المرور'
+    });
+  }
+  ensureUserFields(user);
+  const { recoveryCode, nonce } = createSignedRecoveryCode(user.username, user.id);
+  user.activeRecoveryNonce = nonce;
+  user.activeRecoveryExpiresAt = Date.now() + ADMIN_RECOVERY_CODE_TTL_MS;
+  appendAdminAudit('ISSUE_RECOVERY_CODE', user, note);
+  saveDatabase(db);
+  res.json({ success: true, recoveryCode, expiresAt: new Date(user.activeRecoveryExpiresAt).toISOString() });
+});
+
+// Approve or reject the over-limit part of an imported balance. Approval adds only the excess that was
+// held back at import (reported minus cap) to the current balance, once; rejection keeps the capped values.
+app.post('/api/admin/accounts/balance-review', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const decision = req.body?.decision;
+  if (decision !== 'approve' && decision !== 'reject') {
+    return res.status(400).json({ success: false, error: 'القرار يجب أن يكون approve أو reject' });
+  }
+  const target = findReviewTarget(res, req.body);
+  if (!target) return;
+  const { user, note } = target;
+  const review = user.importedBalanceReview;
+  if (!review) {
+    return res.status(404).json({ success: false, error: 'لا توجد مراجعة رصيد لهذا الحساب' });
+  }
+  if (review.resolution) {
+    return res.status(409).json({ success: false, code: 'REVIEW_ALREADY_RESOLVED', error: 'تمت معالجة هذه المراجعة مسبقاً' });
+  }
+  ensureUserFields(user);
+  let coinsAdded = 0;
+  let hintsAdded = 0;
+  if (decision === 'approve') {
+    coinsAdded = Math.max(0, Math.floor(Number(review.reportedCoins) || 0) - DEFAULT_FREE_ACCOUNT_COINS);
+    hintsAdded = Math.max(0, Math.floor(Number(review.reportedHints) || 0) - MAX_IMPORTED_HINTS);
+    user.coins = (Number(user.coins) || 0) + coinsAdded;
+    user.hintsRemaining = (Number(user.hintsRemaining) || 0) + hintsAdded;
+  }
+  review.resolution = {
+    decision: decision === 'approve' ? 'approved' : 'rejected',
+    resolvedAt: new Date().toISOString(),
+    note,
+    coinsAdded,
+    hintsAdded
+  };
+  appendAdminAudit(decision === 'approve' ? 'APPROVE_IMPORTED_BALANCE' : 'REJECT_IMPORTED_BALANCE', user, `${note} (+${coinsAdded} coins, +${hintsAdded} hints)`);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  res.json({ success: true, decision: review.resolution.decision, coinsAdded, hintsAdded, coins: user.coins, hintsRemaining: user.hintsRemaining });
+});
 
 // Restart stages («إعادة بدء المراحل»). Path kept for compatibility with the shipped 1.0 app.
 app.post('/api/progress/reset', (req, res) => {

@@ -251,7 +251,10 @@ try {
   await startServer();
   const legacyAgain = await apple({ sub: SUB_L, email: 'changed@icloud.com' });
   check('10a. Legacy Apple account (no stored sub) still reached by its own sub', userOf(legacyAgain) === userOf(legacyFirst), `got=${userOf(legacyAgain)}`);
-  check('10b. Its sub is now stored (appleSub backfilled)', legacyAgain.data?.user?.appleSub === SUB_L);
+  // appleSub is server-only (never sent to the client), so read it from the server's database file
+  const storedSub = JSON.parse(fs.readFileSync(dbFile, 'utf-8')).users[userOf(legacyFirst)]?.appleSub;
+  check('10b. Its sub is now stored (appleSub backfilled)', storedSub === SUB_L);
+  check('10b2. appleSub is not sent to the client', !('appleSub' in (legacyAgain.data?.user || {})));
   const afterRestart = await apple({ sub: SUB_A, email: 'a.user@icloud.com' });
   check('10c. Bindings survive a server restart', userOf(afterRestart) === userOf(firstA), `got=${userOf(afterRestart)}`);
 } catch (err) {
