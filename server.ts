@@ -180,9 +180,32 @@ interface UserRecord {
   claimedSeasonTiers?: number[];
   starterPackPurchased?: boolean;
   granted20kFreeCoins?: boolean;
+  /** Apple `sub` of the Apple ID linked to this account (Sign in with Apple) */
+  appleSub?: string;
+  /** Set when a legacy cloud-only account was imported from the Supabase mirror */
+  importedFromCloudAt?: string;
+  /** Server-only evidence retained when an imported balance exceeds the safe auto-import limits. */
+  importedBalanceReview?: {
+    reportedCoins?: number;
+    reportedHints?: number;
+    reason: string;
+    flaggedAt: string;
+    /** Set once an admin approves or rejects the reported balance; a resolved review is never re-applied. */
+    resolution?: {
+      decision: 'approved' | 'rejected';
+      resolvedAt: string;
+      note: string;
+      coinsAdded: number;
+      hintsAdded: number;
+    };
+  };
+  /** Imported account needs a verified password-reset/recovery flow because its mirror hash was unsafe. */
+  credentialReviewRequired?: boolean;
   claimedSessionIds?: string[];
   processedRequestIds?: string[];
   activeRecoveryNonce?: string;
+  /** Expiry (ms) of an admin-issued recovery code; owner-generated codes do not carry one. */
+  activeRecoveryExpiresAt?: number;
   usedRecoveryNonces?: string[];
   dailyChallenges?: ServerDailyChallengesState;
   dailyStreak?: ServerDailyStreakState;
@@ -827,12 +850,13 @@ function normalizeServerSupabaseUrl(raw?: string): string {
 const SERVER_SUPABASE_URL = normalizeServerSupabaseUrl(
   process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || ''
 );
-const SERVER_SUPABASE_KEY = (
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.VITE_SUPABASE_ANON_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  ''
-).trim();
+// Server-side Supabase access requires the service-role key. The public anon key is never used here:
+// once profiles is locked down (server-only), anon cannot read or write it anyway, and using it would
+// silently send player data through the public role.
+const SERVER_SUPABASE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+if (!SERVER_SUPABASE_KEY && (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)) {
+  console.warn('[SUPABASE] SUPABASE_SERVICE_ROLE_KEY is not set: server-side profile mirroring is disabled.');
+}
 
 function buildSupabaseRestHeaders(
   apiKey: string,
@@ -871,45 +895,14 @@ async function syncProductionUserToSupabase(user: UserRecord): Promise<void> {
   if (!isRealCloudSyncUser(user.username)) return;
 
   try {
-    let mergedCompletedLevels = mergeCompletedLevelsRecord(user.completedLevels, null);
-    let mergedXp = user.xp || 0;
-    let mergedLevel = Math.max(user.level || 1, Math.floor(mergedXp / 300) + 1);
-    let mergedWins = user.multiplayerWins || 0;
-    let mergedLosses = user.multiplayerLosses || 0;
-    let mergedAchievements = Array.isArray(user.achievements) ? [...user.achievements] : [];
-
-    // Guard against overwriting higher cloud progress if this instance didn't have it yet
-    try {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 1800) : null;
-      try {
-        const existingRes = await fetch(
-          `${SERVER_SUPABASE_URL}/rest/v1/profiles?username=eq.${encodeURIComponent(user.username)}&select=level,xp,completed_levels,multiplayer_wins,multiplayer_losses,achievements&limit=1`,
-          {
-            headers: buildSupabaseRestHeaders(SERVER_SUPABASE_KEY),
-            ...(controller ? { signal: controller.signal } : {})
-          }
-        );
-        if (existingRes.ok) {
-          const rows = (await existingRes.json()) as any[];
-          const cloudRow = Array.isArray(rows) ? rows[0] : null;
-          if (cloudRow) {
-            mergedCompletedLevels = mergeCompletedLevelsRecord(mergedCompletedLevels, cloudRow.completed_levels);
-            mergedXp = Math.max(mergedXp, Number(cloudRow.xp) || 0);
-            mergedLevel = Math.max(mergedLevel, Number(cloudRow.level) || 1, Math.floor(mergedXp / 300) + 1);
-            mergedWins = Math.max(mergedWins, Number(cloudRow.multiplayer_wins) || 0);
-            mergedLosses = Math.max(mergedLosses, Number(cloudRow.multiplayer_losses) || 0);
-            if (Array.isArray(cloudRow.achievements)) {
-              mergedAchievements = Array.from(new Set([...mergedAchievements, ...cloudRow.achievements]));
-            }
-          }
-        }
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    } catch {
-      // Proceed with local record if pre-fetch fails
-    }
+    // The game server is the single source of truth: the mirror receives server values only.
+    // (Merging values back from the mirror let anyone who could write profiles inflate progress.)
+    const mergedCompletedLevels = mergeCompletedLevelsRecord(user.completedLevels, null);
+    const mergedXp = user.xp || 0;
+    const mergedLevel = Math.max(user.level || 1, Math.floor(mergedXp / 300) + 1);
+    const mergedWins = user.multiplayerWins || 0;
+    const mergedLosses = user.multiplayerLosses || 0;
+    const mergedAchievements = Array.isArray(user.achievements) ? [...user.achievements] : [];
 
     const payload: Record<string, unknown> = {
       id: user.id,
@@ -926,12 +919,8 @@ async function syncProductionUserToSupabase(user: UserRecord): Promise<void> {
       achievements: mergedAchievements,
       updated_at: new Date().toISOString()
     };
-    if (user.email) {
-      payload.email = user.email;
-    }
-    if (user.passwordHash) {
-      payload.password_hash = user.passwordHash;
-    }
+    // Password hashes and e-mail addresses are never copied to the mirror (they live only on the game server).
+    // Existing mirror columns are left untouched by this upsert (merge-duplicates only writes sent columns).
 
     await fetch(`${SERVER_SUPABASE_URL}/rest/v1/profiles?on_conflict=username`, {
       method: 'POST',
@@ -1036,17 +1025,43 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
     if (deletedSet.has(clean)) continue;
     const existing = targetState.users[clean];
     if (!existing) {
+      const importedCoins = Number(row.coins);
+      const importedHints = Number(row.hints_remaining);
+      const coinsExceedLimit = Number.isFinite(importedCoins) && importedCoins > DEFAULT_FREE_ACCOUNT_COINS;
+      const hintsExceedLimit = Number.isFinite(importedHints) && importedHints > MAX_IMPORTED_HINTS;
+      const importedBalanceReview =
+        coinsExceedLimit || hintsExceedLimit
+          ? {
+              ...(coinsExceedLimit ? { reportedCoins: Math.floor(importedCoins) } : {}),
+              ...(hintsExceedLimit ? { reportedHints: Math.floor(importedHints) } : {}),
+              reason: 'Imported Supabase balance exceeds the safe automatic import limit; verify against trusted backups or server records before adjustment.',
+              flaggedAt: new Date().toISOString()
+            }
+          : undefined;
+      const credentialReviewRequired = !isAcceptableImportedPasswordHash(row.password_hash);
+      if (importedBalanceReview) {
+        console.warn(
+          `[SUPABASE IMPORT REVIEW] ${clean}: balance exceeds safe import limits; spendable values were capped and reported values retained server-side for manual verification.`
+        );
+      }
       targetState.users[clean] = ensureUserFields({
         id: row.id || `usr_${clean}`,
         username: clean,
         displayName: row.display_name || clean,
         ...(row.email ? { email: String(row.email).toLowerCase() } : {}),
-        passwordHash: row.password_hash || hashPasswordScrypt(`cloud_${clean}`),
+        // Only well-formed legacy hashes are accepted; anything else gets an unusable random hash
+        passwordHash: isAcceptableImportedPasswordHash(row.password_hash)
+          ? String(row.password_hash)
+          : hashPasswordScrypt(`cloud_${clean}_${crypto.randomBytes(16).toString('hex')}`),
         avatar: row.avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
         level: Number(row.level) || 1,
         xp: Number(row.xp) || 0,
-        coins: typeof row.coins === 'number' ? row.coins : 150,
-        hintsRemaining: typeof row.hints_remaining === 'number' ? row.hints_remaining : 5,
+        // Untrusted balances are capped for use; over-limit source values are retained only in a server-side review record.
+        coins: clampImportedNumber(row.coins, 0, DEFAULT_FREE_ACCOUNT_COINS, 150),
+        hintsRemaining: clampImportedNumber(row.hints_remaining, 0, MAX_IMPORTED_HINTS, 5),
+        importedFromCloudAt: new Date().toISOString(),
+        ...(importedBalanceReview ? { importedBalanceReview } : {}),
+        ...(credentialReviewRequired ? { credentialReviewRequired: true } : {}),
         completedLevels: mergeCompletedLevelsRecord(row.completed_levels, null),
         multiplayerWins: Number(row.multiplayer_wins) || 0,
         multiplayerLosses: Number(row.multiplayer_losses) || 0,
@@ -1054,46 +1069,25 @@ function hydrateStateWithSupabaseRows(targetState: DatabaseState, rows: any[]): 
         createdAt: row.created_at || new Date().toISOString()
       });
       changed = true;
-    } else {
-      if (row.password_hash && !existing.passwordHash) {
-        existing.passwordHash = row.password_hash;
-        changed = true;
-      }
-      if (row.email && !existing.email) {
-        existing.email = String(row.email).toLowerCase();
-        changed = true;
-      }
-      const prevCount = Object.keys(existing.completedLevels || {}).length;
-      const mergedLevels = mergeCompletedLevelsRecord(existing.completedLevels, row.completed_levels);
-      const nextCount = Object.keys(mergedLevels).length;
-      const cloudXp = Number(row.xp) || 0;
-      const cloudLevel = Number(row.level) || 1;
-      const cloudWins = Number(row.multiplayer_wins) || 0;
-      const cloudLosses = Number(row.multiplayer_losses) || 0;
-      const cloudAchievements = Array.isArray(row.achievements) ? row.achievements : [];
-
-      if (
-        nextCount > prevCount ||
-        cloudXp > (existing.xp || 0) ||
-        cloudLevel > (existing.level || 1) ||
-        cloudWins > (existing.multiplayerWins || 0) ||
-        cloudLosses > (existing.multiplayerLosses || 0) ||
-        cloudAchievements.some((a: string) => !(existing.achievements || []).includes(a))
-      ) {
-        existing.completedLevels = mergedLevels;
-        existing.xp = Math.max(existing.xp || 0, cloudXp);
-        existing.level = Math.max(existing.level || 1, cloudLevel, Math.floor(existing.xp / 300) + 1);
-        existing.multiplayerWins = Math.max(existing.multiplayerWins || 0, cloudWins);
-        existing.multiplayerLosses = Math.max(existing.multiplayerLosses || 0, cloudLosses);
-        existing.achievements = Array.from(new Set([...(existing.achievements || []), ...cloudAchievements]));
-        existing.completedLevelsCount = Object.keys(mergedLevels).length;
-        existing.totalScore = Object.values(mergedLevels).reduce((acc, l) => acc + (l.score || 0), 0);
-        ensureUserFields(existing);
-        changed = true;
-      }
     }
+    // Accounts that already exist on the game server are authoritative and are never modified from
+    // the mirror (no password/e-mail fill-in, no progress merge): the mirror was publicly writable.
   }
   return changed;
+}
+
+const MAX_IMPORTED_HINTS = 50;
+
+function clampImportedNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+/** Legacy cloud-only accounts may carry a scrypt hash or the old client `fts_pw_` hash; nothing else. */
+function isAcceptableImportedPasswordHash(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  return isScryptHash(value) || /^fts_pw_[0-9a-f]{16}$/.test(value);
 }
 
 async function hydrateSingleProductionUserFromSupabase(usernameOrEmail: string): Promise<UserRecord | null> {
@@ -2344,6 +2338,15 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(403).json({ error: 'هذا الحساب موقوف. تواصل مع الدعم.', code: 'ACCOUNT_LOCKED' });
   }
 
+  // Imported accounts whose mirror password could not be trusted have an unusable random hash: no password
+  // can log in. Say so clearly instead of "wrong password" so the owner uses Apple or the support recovery.
+  if (user.credentialReviewRequired) {
+    return res.status(403).json({
+      error: 'هذا الحساب يحتاج استعادة موثقة قبل الدخول بكلمة المرور. سجّل الدخول عبر Apple إن كان مربوطاً، أو تواصل مع الدعم.',
+      code: 'ACCOUNT_RECOVERY_REQUIRED'
+    });
+  }
+
   const verification = verifyAndUpgradePassword(user, password);
   if (!verification.valid) {
     return res.status(401).json({ error: 'كلمة المرور غير صحيحة' });
@@ -2558,6 +2561,12 @@ app.post('/api/auth/recover', (req, res) => {
   }
   ensureUserFields(user);
 
+  // The code is bound to the exact account it was issued for: a later account that reuses the username
+  // (after deletion) has a different id and is never reached by an old code.
+  if (user.id !== verifiedRec.userId) {
+    return res.status(403).json({ error: 'رمز الاستعادة لا يخص هذا الحساب' });
+  }
+
   if (
     user.usedRecoveryNonces?.includes(verifiedRec.nonce) ||
     user.activeRecoveryNonce !== verifiedRec.nonce
@@ -2567,16 +2576,56 @@ app.post('/api/auth/recover', (req, res) => {
     });
   }
 
+  if (typeof user.activeRecoveryExpiresAt === 'number' && Date.now() > user.activeRecoveryExpiresAt) {
+    user.activeRecoveryNonce = undefined;
+    user.activeRecoveryExpiresAt = undefined;
+    saveDatabase(db);
+    return res.status(410).json({ error: 'انتهت صلاحية رمز الاستعادة. تواصل مع الدعم لإصدار رمز جديد.', code: 'RECOVERY_CODE_EXPIRED' });
+  }
+
   user.usedRecoveryNonces!.push(verifiedRec.nonce);
   user.activeRecoveryNonce = undefined;
+  user.activeRecoveryExpiresAt = undefined;
   saveDatabase(db);
 
   const authToken = createAuthToken(user.username, user.id);
   res.json({
     success: true,
     authToken,
+    mustSetPassword: Boolean(user.credentialReviewRequired),
     user: sanitizeUserForClient(user, authToken)
   });
+});
+
+// Set a new password on an imported account whose mirror password was untrusted. Only reachable with a
+// verified session, which for such an account can come only from Apple (bound sub) or a recovery code
+// issued after support verified ownership. Clears the review flag. Not a general password-change route.
+app.post('/api/auth/set-password', (req, res) => {
+  const { username, newPassword } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = db.users[verified.username];
+  if (!user || user.id !== verified.userId) {
+    return res.status(404).json({ error: 'المستخدم غير موجود' });
+  }
+  if (!user.credentialReviewRequired) {
+    return res.status(409).json({ error: 'هذا الحساب لا يحتاج تعيين كلمة مرور جديدة', code: 'PASSWORD_SET_NOT_REQUIRED' });
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+    return res.status(400).json({ error: 'يرجى إدخال كلمة مرور لا تقل عن 6 خانات' });
+  }
+  if (/^fts_pw_[0-9a-f]{16}$/.test(newPassword.trim())) {
+    return res.status(400).json({ error: 'كلمة المرور غير صالحة' });
+  }
+  user.passwordHash = hashPasswordScrypt(newPassword);
+  user.credentialReviewRequired = undefined;
+  ensureUserFields(user);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  const authToken = createAuthToken(user.username, user.id);
+  res.json({ success: true, authToken, user: sanitizeUserForClient(user, authToken) });
 });
 
 // Sign in with Apple (Apple App Store Guideline 4.8 - Real Cryptographic JWKS Signature Verification):
@@ -2614,11 +2663,16 @@ app.post('/api/auth/apple', async (req, res) => {
   const fallbackCleanUser = normalizeUsername(
     `apple_${resolvedSub.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 18)}`
   );
-  const candidateCleanUser = normalizeUsername(emailPrefix) || fallbackCleanUser;
-
+  // An Apple ID reaches ONLY the account already bound to its Apple subject (`sub`):
+  //  1. an account whose stored `appleSub` equals this `sub`, or
+  //  2. an Apple account created before `appleSub` was stored (id derived from this `sub`) that is not
+  //     bound to a different `sub`.
+  // The e-mail is NEVER used to pick an existing account (not the prefix as a username, not an exact
+  // e-mail match, even when Apple marks it verified): e-mails on accounts are user-entered and unverified,
+  // and prefix matching let anyone with an Apple ID such as "<victim>@domain" take over "victim".
   const existingUser =
-    Object.values(db.users).find(u => u.id === expectedAppleId) ||
-    (candidateCleanUser ? db.users[candidateCleanUser] : undefined);
+    Object.values(db.users).find(u => u.appleSub === resolvedSub) ||
+    Object.values(db.users).find(u => u.id === expectedAppleId && (!u.appleSub || u.appleSub === resolvedSub));
 
   if (existingUser) {
     if (Array.isArray(db.deletedUsernames)) {
@@ -2626,6 +2680,9 @@ app.post('/api/auth/apple', async (req, res) => {
     }
     if (resolvedEmail && !existingUser.email) {
       existingUser.email = resolvedEmail;
+    }
+    if (!existingUser.appleSub) {
+      existingUser.appleSub = resolvedSub;
     }
     // Preserve existing displayName unless a new non-empty fullName is explicitly provided
     if (typeof fullName === 'string' && fullName.trim() && existingUser.displayName === existingUser.username) {
@@ -2641,11 +2698,18 @@ app.post('/api/auth/apple', async (req, res) => {
       success: true,
       provider: 'apple',
       authToken,
+      // An imported account whose mirror password was untrusted can set a new one now (Apple proved ownership).
+      mustSetPassword: Boolean(existingUser.credentialReviewRequired),
       user: sanitizeUserForClient(existingUser, authToken)
     });
   }
 
-  const cleanUser = fallbackCleanUser || candidateCleanUser;
+  // New Apple account: the username comes from the Apple subject only (never from the e-mail) and an
+  // existing account with that username is never overwritten.
+  let cleanUser = fallbackCleanUser;
+  while (cleanUser && db.users[cleanUser]) {
+    cleanUser = normalizeUsername(`${fallbackCleanUser}_${crypto.randomBytes(2).toString('hex')}`);
+  }
   if (!cleanUser) {
     return res.status(400).json({
       success: false,
@@ -2667,6 +2731,7 @@ app.post('/api/auth/apple', async (req, res) => {
     username: cleanUser,
     displayName: resolvedDisplayName,
     ...(resolvedEmail ? { email: resolvedEmail } : {}),
+    appleSub: resolvedSub,
     passwordHash: hashPasswordScrypt(`apple_jwks_${resolvedSub}_${Date.now()}`),
     avatar: '/assets/images/login_kuwaiti_mascot_1794483388654.jpg',
     level: 1,
@@ -3264,6 +3329,137 @@ const handleAdminReportStatusUpdate = (req: express.Request, res: express.Respon
 app.patch('/api/admin/reports/:id/status', handleAdminReportStatusUpdate);
 app.post('/api/admin/reports/:id/status', handleAdminReportStatusUpdate);
 
+// ---------------------------------------------------------------- imported-account reviews (admin only)
+// Accounts imported from the Supabase mirror can carry a capped balance (importedBalanceReview) or an
+// untrusted password (credentialReviewRequired). Nothing here runs automatically: every action needs an
+// admin session, the exact username + account id, and a note, and is written to the admin audit log
+// (never the recovery code itself).
+const ADMIN_RECOVERY_CODE_TTL_MS = 72 * 60 * 60 * 1000;
+
+function requireAdminSessionOrReply(req: express.Request, res: express.Response): boolean {
+  if (!verifyAdminSessionToken(extractAdminTokenFromRequest(req))) {
+    res.status(401).json({ success: false, error: 'غير مصرح بالوصول إلى لوحة الإشراف' });
+    return false;
+  }
+  return true;
+}
+
+function findReviewTarget(
+  res: express.Response,
+  body: any
+): { user: UserRecord; note: string } | null {
+  const username = normalizeUsername(String(body?.username || ''));
+  const userId = typeof body?.userId === 'string' ? body.userId : '';
+  const note = typeof body?.note === 'string' ? body.note.trim() : '';
+  const user = username ? db.users[username] : undefined;
+  if (!user || !userId || user.id !== userId) {
+    res.status(404).json({ success: false, error: 'الحساب غير موجود أو المعرّف لا يطابق' });
+    return null;
+  }
+  if (note.length < 10) {
+    res.status(400).json({ success: false, error: 'يجب كتابة ملاحظة توضح دليل الملكية أو سبب القرار (10 أحرف على الأقل)' });
+    return null;
+  }
+  return { user, note: note.slice(0, 500) };
+}
+
+function appendAdminAudit(action: string, user: UserRecord, note: string) {
+  if (!Array.isArray(db.adminAuditLog)) db.adminAuditLog = [];
+  const at = new Date().toISOString();
+  db.adminAuditLog.unshift({
+    id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    action,
+    targetUsername: user.username,
+    note: `[${user.id}] ${note}`,
+    at,
+    createdAt: Date.now()
+  });
+  db.adminAuditLog = db.adminAuditLog.slice(0, 200);
+}
+
+app.get('/api/admin/accounts/reviews', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const accounts = Object.values(db.users)
+    .filter(u => u.credentialReviewRequired || (u.importedBalanceReview && !u.importedBalanceReview.resolution))
+    .map(u => ({
+      username: u.username,
+      userId: u.id,
+      importedFromCloudAt: u.importedFromCloudAt,
+      credentialReviewRequired: Boolean(u.credentialReviewRequired),
+      hasAppleLink: Boolean(u.appleSub) || String(u.id).startsWith('usr_apple_'),
+      coins: u.coins,
+      hintsRemaining: u.hintsRemaining,
+      balanceReview: u.importedBalanceReview && !u.importedBalanceReview.resolution ? u.importedBalanceReview : null
+    }));
+  res.json({ success: true, accounts });
+});
+
+// Support path for an imported account with an untrusted password and no Apple link: after ownership was
+// proven OUTSIDE the app (support compares independent evidence), issue a single-use code that expires.
+app.post('/api/admin/accounts/recovery-code', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const target = findReviewTarget(res, req.body);
+  if (!target) return;
+  const { user, note } = target;
+  if (!user.credentialReviewRequired) {
+    return res.status(409).json({
+      success: false,
+      code: 'RECOVERY_NOT_ALLOWED',
+      error: 'إصدار رمز الاستعادة من الإدارة متاح فقط للحسابات المستوردة التي تحتاج مراجعة كلمة المرور'
+    });
+  }
+  ensureUserFields(user);
+  const { recoveryCode, nonce } = createSignedRecoveryCode(user.username, user.id);
+  user.activeRecoveryNonce = nonce;
+  user.activeRecoveryExpiresAt = Date.now() + ADMIN_RECOVERY_CODE_TTL_MS;
+  appendAdminAudit('ISSUE_RECOVERY_CODE', user, note);
+  saveDatabase(db);
+  res.json({ success: true, recoveryCode, expiresAt: new Date(user.activeRecoveryExpiresAt).toISOString() });
+});
+
+// Approve or reject the over-limit part of an imported balance. Approval adds only the excess that was
+// held back at import (reported minus cap) to the current balance, once; rejection keeps the capped values.
+app.post('/api/admin/accounts/balance-review', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const decision = req.body?.decision;
+  if (decision !== 'approve' && decision !== 'reject') {
+    return res.status(400).json({ success: false, error: 'القرار يجب أن يكون approve أو reject' });
+  }
+  const target = findReviewTarget(res, req.body);
+  if (!target) return;
+  const { user, note } = target;
+  const review = user.importedBalanceReview;
+  if (!review) {
+    return res.status(404).json({ success: false, error: 'لا توجد مراجعة رصيد لهذا الحساب' });
+  }
+  if (review.resolution) {
+    return res.status(409).json({ success: false, code: 'REVIEW_ALREADY_RESOLVED', error: 'تمت معالجة هذه المراجعة مسبقاً' });
+  }
+  ensureUserFields(user);
+  let coinsAdded = 0;
+  let hintsAdded = 0;
+  if (decision === 'approve') {
+    coinsAdded = Math.max(0, Math.floor(Number(review.reportedCoins) || 0) - DEFAULT_FREE_ACCOUNT_COINS);
+    hintsAdded = Math.max(0, Math.floor(Number(review.reportedHints) || 0) - MAX_IMPORTED_HINTS);
+    user.coins = (Number(user.coins) || 0) + coinsAdded;
+    user.hintsRemaining = (Number(user.hintsRemaining) || 0) + hintsAdded;
+  }
+  review.resolution = {
+    decision: decision === 'approve' ? 'approved' : 'rejected',
+    resolvedAt: new Date().toISOString(),
+    note,
+    coinsAdded,
+    hintsAdded
+  };
+  appendAdminAudit(decision === 'approve' ? 'APPROVE_IMPORTED_BALANCE' : 'REJECT_IMPORTED_BALANCE', user, `${note} (+${coinsAdded} coins, +${hintsAdded} hints)`);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  res.json({ success: true, decision: review.resolution.decision, coinsAdded, hintsAdded, coins: user.coins, hintsRemaining: user.hintsRemaining });
+});
+
+// Restart stages («إعادة بدء المراحل»). Path kept for compatibility with the shipped 1.0 app.
 app.post('/api/progress/reset', (req, res) => {
   const { username } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
@@ -3274,19 +3470,21 @@ app.post('/api/progress/reset', (req, res) => {
     return res.status(404).json({ error: 'المستخدم غير موجود' });
   }
 
+  // «إعادة بدء المراحل» (restart stages): ONLY stage progress goes back to the beginning.
+  // Kept unchanged: level, XP, coins, hints, wins/losses, achievements, daily challenges and their
+  // claim state, claimed sessions, purchases/inventory/cosmetics/VIP/starter pack and everything else.
+  // (Clearing achievements, rerolling daily challenges or touching balances let players re-earn rewards
+  // or lose what they own.)
   user.completedLevels = {};
-  user.level = 1;
-  user.xp = 0;
-  user.coins = 100;
-  user.hintsRemaining = 5;
-  user.multiplayerWins = 0;
-  user.multiplayerLosses = 0;
-  user.achievements = [];
-  user.claimedSessionIds = [];
+  user.completedLevelsCount = 0;
+  user.totalScore = 0; // sum of stage scores only (see stage completion)
   ensureUserFields(user);
-  ensureUserDailyChallenges(user, true);
 
   saveDatabase(db);
+  // Keep the mirror in step so no cloud read can bring the old stages back
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
   res.json({ success: true, user: sanitizeUserForClient(user) });
 });
 
@@ -4049,15 +4247,7 @@ app.post('/api/hints/use', (req, res) => {
       }
     }
 
-    const clientHints = Number(req.body?.clientHintsRemaining);
-    if (
-      user.hintsRemaining < hintDef.hintCost &&
-      Number.isFinite(clientHints) &&
-      clientHints >= hintDef.hintCost &&
-      clientHints <= 50
-    ) {
-      user.hintsRemaining = Math.floor(clientHints);
-    }
+    // The hint balance is server-owned: a client-reported balance (`clientHintsRemaining`) is ignored.
 
     let usedFreeHints = false;
     if (user.hintsRemaining >= hintDef.hintCost) {
@@ -6784,34 +6974,10 @@ app.post('/api/rooms/claim-word', async (req, res) => {
   if (!verified) return;
 
   const cleanCode = (code || '').trim().toUpperCase();
-  let room = activeRooms[cleanCode];
+  const room = activeRooms[cleanCode];
 
-  // Vercel serverless / cold start fallback: if room is missing in memory, fetch snapshot from Supabase Cloud profile store
-  if ((!room || room.state !== 'PLAYING') && SERVER_SUPABASE_URL && SERVER_SUPABASE_KEY) {
-    try {
-      const cacheKey = `room_cache_${cleanCode.toLowerCase()}`;
-      const cloudRes = await globalThis.fetch(
-        `${SERVER_SUPABASE_URL}/rest/v1/profiles?username=eq.${encodeURIComponent(cacheKey)}&select=completed_levels&limit=1`,
-        {
-          method: 'GET',
-          headers: buildSupabaseRestHeaders(SERVER_SUPABASE_KEY)
-        }
-      );
-      if (cloudRes.ok) {
-        const rows = await cloudRes.json().catch(() => []);
-        if (Array.isArray(rows) && rows.length > 0) {
-          const row = rows[0];
-          const cloudRoom = row.completed_levels?.__room;
-          if (cloudRoom && cloudRoom.code) {
-            activeRooms[cleanCode] = cloudRoom;
-            room = cloudRoom;
-          }
-        }
-      }
-    } catch {
-      // ignore cloud fetch error
-    }
-  }
+  // Rooms are server-authoritative and persisted on the server's disk (active-rooms.json). They are never
+  // recreated from Supabase `room_cache_*` rows, which any anonymous client could write (room injection).
 
   if (!room || room.state !== 'PLAYING') {
     return res.status(400).json({ success: false, error: 'الغرفة غير نشطة حالياً' });

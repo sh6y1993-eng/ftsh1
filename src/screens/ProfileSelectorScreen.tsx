@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { PlayerProfile, ScreenState } from '../types/game';
 import { Check, Plus, ArrowRight, Star, RotateCcw } from 'lucide-react';
 import { sounds } from '../utils/audio';
-import { apiFetch as fetch } from '../services/supabaseClient';
+import { apiFetch as fetch, applyServerStageRestart } from '../services/supabaseClient';
+import { RestartStagesDialog, RESTART_STAGES_LABEL } from '../components/RestartStagesDialog';
 
 interface ProfileSelectorScreenProps {
   currentProfile: PlayerProfile | null;
@@ -20,6 +21,9 @@ export const ProfileSelectorScreen: React.FC<ProfileSelectorScreenProps> = ({
   const [newProfileName, setNewProfileName] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [restartTarget, setRestartTarget] = useState<PlayerProfile | null>(null);
+  const [restartBusy, setRestartBusy] = useState(false);
+  const [restartError, setRestartError] = useState('');
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -91,29 +95,59 @@ export const ProfileSelectorScreen: React.FC<ProfileSelectorScreenProps> = ({
     }
   };
 
-  const handleResetProfile = async (e: React.MouseEvent, profile: PlayerProfile) => {
+  // «إعادة بدء المراحل»: ask first; nothing is sent until the player confirms
+  const openRestartStages = (e: React.MouseEvent, profile: PlayerProfile) => {
     e.stopPropagation();
     sounds.playTap();
+    setRestartError('');
+    setRestartTarget(profile);
+  };
+
+  const confirmRestartStages = async () => {
+    const profile = restartTarget;
+    if (!profile || restartBusy) return;
+    setRestartBusy(true);
+    setRestartError('');
     try {
       const res = await fetch('/api/progress/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: profile.username })
       });
-      const data = await res.json();
-      if (data.success && data.user) {
-        setProfiles(prev => prev.map(p => (p.username === profile.username ? data.user : p)));
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.user) {
+        const saved = applyServerStageRestart(data.user);
+        setProfiles(prev => prev.map(p => (p.username === profile.username ? saved : p)));
         if (currentProfile?.username === profile.username) {
-          onSelectProfile(data.user);
+          onSelectProfile(saved);
         }
+        setRestartTarget(null);
+      } else {
+        setRestartError(
+          res.status === 401 || res.status === 403
+            ? 'يجب تسجيل الدخول بهذا الحساب لإعادة بدء مراحله.'
+            : data.error || 'تعذر إعادة بدء المراحل، حاول مرة أخرى.'
+        );
       }
-    } catch (err) {
-      console.error('Reset failed:', err);
+    } catch {
+      setRestartError('تعذر الاتصال بالخادم، حاول مرة أخرى.');
+    } finally {
+      setRestartBusy(false);
     }
   };
 
   return (
     <div className="max-w-2xl mx-auto p-4 sm:p-6 my-6">
+      <RestartStagesDialog
+        open={Boolean(restartTarget)}
+        busy={restartBusy}
+        errorMessage={restartError}
+        onConfirm={confirmRestartStages}
+        onCancel={() => {
+          setRestartTarget(null);
+          setRestartError('');
+        }}
+      />
       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl backdrop-blur-md">
         <div className="flex items-center justify-between mb-6">
           <button
@@ -210,12 +244,12 @@ export const ProfileSelectorScreen: React.FC<ProfileSelectorScreenProps> = ({
                     {totalStars > 0 && (
                       <button
                         type="button"
-                        onClick={(e) => handleResetProfile(e, profile)}
-                        className="text-[11px] text-slate-400 hover:text-rose-400 flex items-center gap-1 transition-colors"
-                        title="تصفير نجوم ومراحل هذا اللاعب"
+                        onClick={(e) => openRestartStages(e, profile)}
+                        className="text-[11px] text-slate-400 hover:text-cyan-300 flex items-center gap-1 transition-colors"
+                        title={RESTART_STAGES_LABEL}
                       >
                         <RotateCcw className="w-3 h-3" />
-                        <span>تصفير</span>
+                        <span>{RESTART_STAGES_LABEL}</span>
                       </button>
                     )}
                   </div>

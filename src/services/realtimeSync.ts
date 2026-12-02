@@ -17,6 +17,8 @@ import {
 } from '../types/game';
 import { normalizeArabicWord } from '../engine/wordSearch';
 
+// The public `room_cache_*` rows in Supabase are no longer used (see writeRawCloudRoomSnapshot).
+const CLOUD_ROOM_CACHE_ENABLED = false;
 const PRIMARY_BROKER = 'wss://broker.emqx.io:8084/mqtt';
 const BACKUP_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 
@@ -637,6 +639,9 @@ class RealtimeSyncManager {
   }
 
   private async writeRawCloudRoomSnapshot(room: OnlineRoom): Promise<void> {
+    // Rooms are server-authoritative (WebSocket/REST + server disk persistence). The anonymous Supabase
+    // `room_cache_*` store allowed anyone to inject or rewrite rooms and is closed by the profiles lockdown.
+    if (!CLOUD_ROOM_CACHE_ENABLED) return;
     if (!room?.code || !SUPABASE_URL || !SUPABASE_ANON_KEY) return;
     const cleanCode = room.code.trim().toLowerCase();
     const cacheKey = `room_cache_${cleanCode}`;
@@ -771,6 +776,9 @@ class RealtimeSyncManager {
    * Retrieve active room snapshot by 5-char room code from Supabase Cloud.
    */
   public async fetchCloudRoomSnapshot(roomCode: string): Promise<OnlineRoom | null> {
+    // Rooms are server-authoritative (WebSocket/REST + server disk persistence). The anonymous Supabase
+    // `room_cache_*` store allowed anyone to inject or rewrite rooms and is closed by the profiles lockdown.
+    if (!CLOUD_ROOM_CACHE_ENABLED) return null;
     const cleanCode = (roomCode || '').trim().toLowerCase();
     if (!cleanCode || !SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
     const cacheKey = `room_cache_${cleanCode}`;
@@ -855,8 +863,8 @@ class RealtimeSyncManager {
       // Ignore localStorage parse error
     }
 
-    // 2. Query Supabase Cloud room_cache_* rows
-    if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    // 2. Query Supabase Cloud room_cache_* rows (disabled: rooms are server-authoritative)
+    if (CLOUD_ROOM_CACHE_ENABLED && SUPABASE_URL && SUPABASE_ANON_KEY) {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
       try {

@@ -11,7 +11,8 @@ import {
   signInWithRealGoogleOAuth,
   signInWithAppleOAuth,
   loginWithUsernameAndPassword,
-  registerNewAccountWithEmail
+  registerNewAccountWithEmail,
+  recoverAccountWithCode
 } from '../services/supabaseClient';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
@@ -47,6 +48,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [unregisteredPrompt, setUnregisteredPrompt] = useState(false);
   const [registerStepWithEmail, setRegisterStepWithEmail] = useState(false);
   const [modalError, setModalError] = useState('');
+
+  // Imported account that needs verified recovery (server code ACCOUNT_RECOVERY_REQUIRED)
+  const [recoveryRequired, setRecoveryRequired] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+
+  const handleRecoverWithCode = async () => {
+    sounds.playTap();
+    setRecoveryError('');
+    if (!recoveryCode.trim()) {
+      setRecoveryError('الصق رمز الاستعادة الذي وصلك من الدعم.');
+      return;
+    }
+    setRecoveryBusy(true);
+    try {
+      const profile = await recoverAccountWithCode(recoveryCode);
+      sounds.playVictory();
+      setShowCredentialsModal(false);
+      setRecoveryRequired(false);
+      setRecoveryCode('');
+      onLoginSuccess(profile);
+    } catch (err: any) {
+      sounds.playError();
+      setRecoveryError(err?.message || 'تعذر استعادة الحساب بهذا الرمز.');
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
 
   const [legalModal, setLegalModal] = useState<'TERMS' | 'PRIVACY' | null>(null);
 
@@ -167,6 +197,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         return;
       }
 
+      if (res.status === 'RECOVERY_REQUIRED') {
+        sounds.playError();
+        setUnregisteredPrompt(false);
+        setRecoveryRequired(true);
+        setRecoveryError('');
+        return;
+      }
+
       if (res.status === 'WRONG_PASSWORD' || res.status === 'SERVER_UNREACHABLE') {
         sounds.playError();
         setUnregisteredPrompt(false);
@@ -204,6 +242,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setModalError('');
     setUnregisteredPrompt(false);
     setRegisterStepWithEmail(false);
+    setRecoveryRequired(false);
+    setRecoveryError('');
     setShowCredentialsModal(true);
   };
 
@@ -478,6 +518,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             {modalError && (
               <div className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-200 text-xs font-bold leading-relaxed">
                 {modalError}
+              </div>
+            )}
+
+            {recoveryRequired && (
+              <div className="mb-4 p-3.5 rounded-2xl bg-sky-500/15 border-2 border-sky-400/60 text-sky-100 text-xs font-bold leading-relaxed" data-testid="recovery-required-panel">
+                <p>هذا الحساب يحتاج استعادة موثقة قبل الدخول بكلمة المرور، حفاظاً على أمان حسابك.</p>
+                <p className="mt-2">• إذا كان حسابك مربوطاً بـ Apple: سجّل الدخول عبر Apple، ثم اختر كلمة مرور جديدة.</p>
+                <p className="mt-1">• إذا لم يكن مربوطاً: تواصل مع الدعم، وبعد التحقق من ملكيتك سيصلك رمز استعادة تلصقه هنا.</p>
+                <input
+                  type="text"
+                  dir="ltr"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={recoveryCode}
+                  onChange={e => setRecoveryCode(e.target.value)}
+                  placeholder="FTS-REC.…"
+                  className="mt-3 w-full rounded-xl border border-sky-400/50 bg-slate-900/80 px-3 py-2 text-xs text-white outline-none focus:border-sky-300"
+                  disabled={recoveryBusy}
+                  data-testid="recovery-code-input"
+                />
+                {recoveryError && <p className="mt-2 text-rose-300">{recoveryError}</p>}
+                <button
+                  type="button"
+                  onClick={handleRecoverWithCode}
+                  disabled={recoveryBusy}
+                  className="mt-3 w-full rounded-xl bg-sky-400 px-3 py-2 text-xs font-black text-slate-950 hover:bg-sky-300 disabled:opacity-60"
+                  data-testid="recovery-code-submit"
+                >
+                  {recoveryBusy ? 'جارٍ التحقق…' : 'استعادة الحساب بالرمز'}
+                </button>
               </div>
             )}
 

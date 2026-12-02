@@ -355,8 +355,15 @@ export function verifyAndUpgradePassword(
     return { valid: false, upgraded: false };
   }
 
+  // Pass-the-hash protection: a value shaped like the old client hash (`fts_pw_…`) is never accepted as a
+  // credential. Those hashes were exposed by the public profiles table; knowing one must not grant login.
+  // Real passwords keep working for every stored format (scrypt, scrypt-wrapped legacy hash, legacy hash).
+  if (/^fts_pw_[0-9a-f]{16}$/.test(candidatePassword.trim())) {
+    return { valid: false, upgraded: false };
+  }
+
   const cleanUser = normalizeUsernameClean(user.username);
-  const isCandidateAlreadyFtsPw = candidatePassword.startsWith('fts_pw_');
+  const isCandidateAlreadyFtsPw = false;
   const legacyClientHash = isCandidateAlreadyFtsPw
     ? candidatePassword
     : computeLegacyClientPasswordHash(cleanUser, candidatePassword);
@@ -409,14 +416,18 @@ export function verifyAndUpgradePassword(
 export function sanitizeUserForClient<T extends Record<string, any>>(
   user: T | null | undefined,
   includeToken?: string
-): Omit<T, 'passwordHash' | 'processedRequestIds' | 'claimedSessionIds' | 'usedRecoveryNonces' | 'activeRecoveryNonce'> | null {
+): Omit<T, 'passwordHash' | 'appleSub' | 'importedBalanceReview' | 'credentialReviewRequired' | 'processedRequestIds' | 'claimedSessionIds' | 'usedRecoveryNonces' | 'activeRecoveryNonce' | 'activeRecoveryExpiresAt'> | null {
   if (!user) return null;
   const {
     passwordHash: _pw,
+    appleSub: _appleSub,
+    importedBalanceReview: _balanceReview,
+    credentialReviewRequired: _credentialReviewRequired,
     processedRequestIds: _reqIds,
     claimedSessionIds: _sessIds,
     usedRecoveryNonces: _recNonces,
     activeRecoveryNonce: _actNonce,
+    activeRecoveryExpiresAt: _actExpiry,
     ...safeUser
   } = user;
 
@@ -582,6 +593,7 @@ export function verifySignedRecoveryCode(rawCode?: string | null): {
   username: string;
   userId: string;
   nonce: string;
+  issuedAt: number;
 } | null {
   if (!rawCode || typeof rawCode !== 'string') return null;
   const trimmed = rawCode.trim();
@@ -608,7 +620,8 @@ export function verifySignedRecoveryCode(rawCode?: string | null): {
     return {
       username: normalizeUsernameClean(parsed.u),
       userId: parsed.id || `usr_${parsed.u}`,
-      nonce: parsed.n
+      nonce: parsed.n,
+      issuedAt: Number(parsed.iat) || 0
     };
   } catch {
     return null;
