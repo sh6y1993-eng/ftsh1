@@ -555,9 +555,11 @@ async function runSuite() {
     check('9. Xcode Cloud Script', 'ci_post_clone.sh restricts supported orientations to Portrait only', !postClone.includes('Landscape') && !postClone.includes('UpsideDown'));
 
     // Backups & atomic persistence
+    // `backups/` is git-ignored, so the one-off pre-remediation snapshot only exists on the original dev machine.
+    // It is reported when present but must not fail the check on a clean checkout / CI.
     const hasPreBackup = fs.existsSync(path.resolve('backups/database.pre-render-readiness.20261121_104456.json'));
     const rollingBackups = fs.existsSync(path.resolve('data/backups')) ? fs.readdirSync(path.resolve('data/backups')).filter(f => f.startsWith('database-backup-')) : [];
-    check('10. Persistence & Backups', 'Pre-remediation backup exists and rolling database backups are active', hasPreBackup && rollingBackups.length > 0, `${rollingBackups.length} rolling backup(s)`);
+    check('10. Persistence & Backups', 'Rolling database backups are active (pre-remediation snapshot is optional, local-only)', rollingBackups.length > 0, `${rollingBackups.length} rolling backup(s), pre-remediation snapshot ${hasPreBackup ? 'present' : 'absent (local-only)'}`);
   }
 
   // Final DB Integrity Check
