@@ -161,7 +161,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
     >
       {/* Full-bleed atmospheric skyline backdrop on wide screens (Laptop / TV / iPad) */}
       <div
-        className="absolute inset-0 bg-cover bg-center scale-105 blur-xl opacity-40 pointer-events-none"
+        className="absolute inset-0 bg-cover bg-center scale-105 blur-xl opacity-25 pointer-events-none"
         style={{
           backgroundImage: `url('${SPLASH_IMAGE_URL}')`
         }}
@@ -170,8 +170,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
 
       {/* Adaptive Artwork Container */}
       <div className="relative w-full h-full flex flex-col justify-between overflow-hidden">
-        {/* The whole artwork is always shown (contain, never cropped / zoomed) above the loading controls */}
-        <div className="absolute inset-x-0 top-0 bottom-[8.5rem] sm:bottom-[9.5rem] flex items-start justify-center pointer-events-none">
+        {/* The whole artwork is always shown (contain, never cropped / zoomed), centred in the screen so the logo sits in the middle */}
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <img
             src={SPLASH_IMAGE_URL}
             alt="فتّشها - لعبة البحث عن الكلمات"
@@ -182,7 +182,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
 
         {/* Seamless water-reflection gradient masking static lower bar zone */}
         <div
-          className="absolute inset-x-0 bottom-0 h-[34%] pointer-events-none"
+          className="absolute inset-x-0 bottom-0 h-[26%] pointer-events-none"
           style={{
             background:
               'linear-gradient(to top, #031024 0%, #041733 62%, rgba(4, 23, 51, 0.92) 82%, transparent 100%)'
