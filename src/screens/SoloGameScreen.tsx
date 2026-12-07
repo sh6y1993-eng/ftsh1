@@ -31,8 +31,6 @@ import {
   Settings,
   Info,
   Maximize2,
-  Copy,
-  Check,
   Users,
   Tv,
   Coins,
@@ -102,7 +100,6 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const [dimUnusedCells, setDimUnusedCells] = useState(false);
   const [hintsAvailable, setHintsAvailable] = useState(user?.hintsRemaining ?? 5);
   const [dailyToast, setDailyToast] = useState<string>('');
-  const [copiedCode, setCopiedCode] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
   const [showDailyModal, setShowDailyModal] = useState(false);
   const [showHintsPickerModal, setShowHintsPickerModal] = useState(false);
@@ -137,8 +134,6 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   }, [user?.hintsRemaining, user?.username]);
 
   // Dynamic room/stage code per category & level
-  const stageRoomCode = `KWT${levelInfo.levelNumber.toString().padStart(2, '0')}`;
-
   // Store the initial board for this stage so Android TV mode can always reuse the exact same letter layout
   const stageInitialBoardRef = useRef<{ stageKey: string; board: GeneratedBoard } | null>(null);
   const stageKey = `${category.id}_${levelInfo.levelNumber}_${levelInfo.words.join(',')}`;
@@ -655,13 +650,6 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
     }
   };
 
-  const handleCopyRoomCode = () => {
-    sounds.playTap();
-    navigator.clipboard.writeText(stageRoomCode);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
-
   const handleToggleFullscreen = () => {
     sounds.playTap();
     try {
@@ -884,29 +872,22 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
               <ArrowLeft className="w-5 h-5 stroke-[2.5]" />
             </button>
 
-            {/* Room Code Pill */}
-            <button
-              onClick={handleCopyRoomCode}
-              className="h-11 px-3.5 rounded-2xl flex items-center gap-2.5 text-white transition-transform active:scale-95 cursor-pointer"
+            {/* Stage pill (solo play has no room, so there is no room code to show or copy) */}
+            <div
+              className="h-11 px-3.5 rounded-2xl flex items-center text-white"
               style={{
                 background: 'linear-gradient(180deg, #102e47 0%, #071827 100%)',
                 border: '1.5px solid rgba(56, 189, 248, 0.5)',
                 boxShadow: '0 0 15px rgba(14, 165, 233, 0.2)'
               }}
-              title="نسخ رمز المرحلة / الغرفة"
             >
               <div className="text-center leading-tight">
-                <span className="text-[10px] text-slate-300 font-bold block">رمز الغرفة</span>
-                <span className="text-sm sm:text-base font-black font-mono tracking-wider text-white">
-                  {stageRoomCode}
+                <span className="text-[10px] text-slate-300 font-bold block">المرحلة</span>
+                <span className="text-sm sm:text-base font-black tabular-nums tracking-wider text-white">
+                  {levelInfo.levelNumber}/{category.totalLevels}
                 </span>
               </div>
-              {copiedCode ? (
-                <Check className="w-4 h-4 text-lime-400 shrink-0" />
-              ) : (
-                <Copy className="w-4 h-4 text-cyan-400 shrink-0" />
-              )}
-            </button>
+            </div>
 
             {/* Progress / Players Pill */}
             <div
