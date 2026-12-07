@@ -98,6 +98,11 @@ async function registerIsolatedUser(prefix) {
   });
   assert.equal(res.status, 200, `Failed to register test user ${username}: ${JSON.stringify(res.data)}`);
   assert.ok(res.data.authToken, 'Missing authToken');
+  // The speed mode is bought with coins now: redeem the promo code, then unlock the mode for this user
+  const redeem = await apiPost('/api/store/action', { username, action: 'REDEEM_CODE', requestId: `rc_${suffix}`, payload: { code: 'ajm93' } }, res.data.authToken);
+  assert.equal(redeem.status, 200, `Promo redeem failed for ${username}: ${JSON.stringify(redeem.data)}`);
+  const unlock = await apiPost('/api/store/action', { username, action: 'BUY_ONLINE_MODE', requestId: `bm_${suffix}`, payload: { modeId: 'SPEED_REVEAL_20S' } }, res.data.authToken);
+  assert.equal(unlock.status, 200, `Mode unlock failed for ${username}: ${JSON.stringify(unlock.data)}`);
   return {
     id: res.data.user.id,
     username: res.data.user.username,

@@ -89,6 +89,10 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
   const [rematchLoading, setRematchLoading] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sounds.getMuted());
   const [showStoreModal, setShowStoreModal] = useState(false);
+  const currentUserRef = React.useRef(currentUser);
+  currentUserRef.current = currentUser;
+  const onUpdateUserRef = React.useRef(onUpdateUser);
+  onUpdateUserRef.current = onUpdateUser;
   const [reportTarget, setReportTarget] = useState<{ username: string; displayName: string } | null>(null);
   const [blockingOpponent, setBlockingOpponent] = useState(false);
 
@@ -1241,6 +1245,18 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
               }
             }
           }
+        } else if (type === 'BATTLE_CARD_INVENTORY') {
+          // The server spent one card: keep the local balance in step
+          const base = currentUserRef.current;
+          if (base && payload?.battleCards) {
+            onUpdateUserRef.current?.(saveUserToLocalMap({ ...base, battleCards: payload.battleCards }));
+          }
+        } else if (type === 'BATTLE_CARD_NO_STOCK') {
+          const noStockId = payload?.cardId as BattleCardId | undefined;
+          if (noStockId) setCardCooldowns(prev => ({ ...prev, [noStockId]: 0 }));
+          sounds.playError();
+          setKuwaitiMsg(`🃏 ${payload?.message || 'ما عندك من هذا الكرت. اشتره من المتجر.'}`);
+          setCommentType('mistake');
         } else if (type === 'BATTLE_CARD_APPLIED') {
           const {
             cardId,
@@ -2485,11 +2501,16 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     }
   };
 
-  // Trigger an Online Battle Card (free for all players; each card once every 2 minutes)
+  // Trigger an Online Battle Card (spends one purchased card; each card once every 2 minutes)
   const handleUseBattleCard = (cardId: BattleCardId) => {
     if (gameFinished || (cardCooldowns[cardId] || 0) > 0) return;
     const cardDef = BATTLE_CARD_ITEMS.find(c => c.id === cardId);
     if (!cardDef) return;
+    if ((currentUser?.battleCards?.[cardId] || 0) < 1) {
+      sounds.playError();
+      setShowStoreModal(true);
+      return;
+    }
 
     setCardCooldowns(prev => ({ ...prev, [cardId]: BATTLE_CARD_COOLDOWN_SECONDS }));
 
@@ -3023,7 +3044,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
         maskedSeconds={myBlindWordsSeconds}
       />
 
-      {/* Online Battle Action Cards Bar (كروت التأثير على الخصم والدفاع - مجانية للجميع) */}
+      {/* Online Battle Action Cards Bar (كروت التأثير على الخصم والدفاع - تُشترى بالعملات) */}
       <div
         className="rounded-2xl p-2.5 sm:p-3 border border-amber-400/45 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         style={{
@@ -3038,14 +3059,19 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
               كل كرت مرة كل دقيقتين
             </span>
           </div>
-          <span className="sm:hidden px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 text-[10px] font-black">
-            مفتوحة مجاناً ⚡
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowStoreModal(true)}
+            className="sm:hidden px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-300 text-[10px] font-black cursor-pointer"
+          >
+            شراء كروت 🪙
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
           {BATTLE_CARD_ITEMS.map(card => {
             const remaining = cardCooldowns[card.id] || 0;
+            const owned = currentUser?.battleCards?.[card.id] || 0;
             const disabled = remaining > 0;
             return (
               <button
@@ -3061,16 +3087,20 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
                 <span className="text-sm">{card.icon}</span>
                 <span>{card.shortName}</span>
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-400/20 text-emerald-300 border border-emerald-400/40 font-mono">
-                  {disabled ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : 'مجاني'}
+                  {disabled ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : owned > 0 ? `×${owned}` : 'اشترِ'}
                 </span>
               </button>
             );
           })}
         </div>
 
-        <span className="hidden sm:flex px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 text-[11px] font-black items-center gap-1 shrink-0">
-          مفتوحة مجاناً ⚡
-        </span>
+        <button
+          type="button"
+          onClick={() => setShowStoreModal(true)}
+          className="hidden sm:flex px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-300 text-[11px] font-black items-center gap-1 shrink-0 cursor-pointer"
+        >
+          شراء كروت 🪙
+        </button>
       </div>
 
       {/* Secret Revealed Letters Notice (visible exclusively to this player) */}

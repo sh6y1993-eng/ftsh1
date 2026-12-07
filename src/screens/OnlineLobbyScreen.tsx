@@ -100,7 +100,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [isPublicRoom, setIsPublicRoom] = useState<boolean>(false); // false = خاصة (selected in screenshot), true = عامة
   const [selectedGameMode, setSelectedGameMode] = useState<OnlineGameModeId>('WORD_RACE');
   const [showStoreModal, setShowStoreModal] = useState<boolean>(false);
-  const isSpeedModeUnlocked = true;
+  const isSpeedModeUnlocked = (user?.unlockedOnlineModes || []).includes('SPEED_REVEAL_20S');
 
   // Entry Screen Quick Room Code Input & Join Room 5-Character Boxes State
   const [entryRoomCode, setEntryRoomCode] = useState<string>('');
@@ -796,7 +796,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     const verified = await ensureVerifiedOnlineSession();
     const currentPlayer = getPlayerPayload(verified.username);
     const chosenMode: OnlineGameModeId =
-      selectedGameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
+      selectedGameMode === 'SPEED_REVEAL_20S' && isSpeedModeUnlocked ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
     const wantPublic = Boolean(isPublicRoom);
     setIsQuickMatchWaiting(wantPublic);
     let completed = false;
@@ -3072,15 +3072,12 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
               </div>
             </div>
 
-            {/* FIELD 5: نمط اللعب الأونلاين (سباق الكلمات | مود التحدي الخاطف 20ث مجاني للجميع) */}
+            {/* FIELD 5: نمط اللعب الأونلاين (سباق الكلمات | مود التحدي الخاطف 20ث يُفتح بالعملات) */}
             <div>
               <label className="flex items-center justify-between gap-2 text-base sm:text-lg font-black text-white mb-2.5">
                 <span className="flex items-center gap-2">
                   <Timer className="w-5 h-5 text-cyan-400" />
                   <span>مود اللعب الأونلاين</span>
-                </span>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 text-[11px] font-black">
-                  مفتوح مجاناً للجميع ⚡
                 </span>
               </label>
 
@@ -3132,6 +3129,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                       type="button"
                       onClick={() => {
                         sounds.playTap();
+                        if (!isSpeedModeUnlocked) {
+                          // Bought once with coins: send the player to the store
+                          setShowStoreModal(true);
+                          return;
+                        }
                         setSelectedGameMode('SPEED_REVEAL_20S');
                         setErrorMsg('');
                       }}
@@ -3159,9 +3161,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             <Check className="w-3.5 h-3.5 stroke-[3.5]" />
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black shrink-0">
-                            مجاني ✓
-                          </span>
+                          isSpeedModeUnlocked ? (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black shrink-0">
+                              مفتوح ✓
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[10px] font-black shrink-0">
+                              🔒 {speedMode?.coinPrice ?? 500} 🪙
+                            </span>
+                          )
                         )}
                       </div>
                       <p className="text-[11px] text-slate-300 font-medium leading-relaxed">

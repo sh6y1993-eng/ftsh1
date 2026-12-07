@@ -12,6 +12,7 @@ import type {
 } from '../types/game.ts';
 import {
   ACHIEVEMENTS,
+  BATTLE_CARD_BUNDLE_PRICE,
   BATTLE_CARD_ITEMS,
   BOARD_THEME_ITEMS,
   COSMETIC_ITEMS,
@@ -404,6 +405,34 @@ export function evaluateServerUserAchievements(user: Record<string, any>): {
 }
 
 /**
+ * Promo codes (server-side only: never shipped to the app). Keys are lower-case.
+ * Extra codes can be added without a code change through env FATTESHHA_PROMO_CODES, e.g.
+ * {"ramadan":{"coins":5000}}. Each code can be redeemed once per account.
+ */
+const BUILTIN_PROMO_CODES: Record<string, { coins: number }> = {
+  ajm93: { coins: 20000 }
+};
+
+export function getPromoCodes(): Record<string, { coins: number }> {
+  const codes: Record<string, { coins: number }> = { ...BUILTIN_PROMO_CODES };
+  try {
+    const raw = typeof process !== 'undefined' ? process.env?.FATTESHHA_PROMO_CODES : undefined;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      for (const [k, v] of Object.entries(parsed || {})) {
+        const coins = Math.floor(Number((v as any)?.coins));
+        if (k && Number.isFinite(coins) && coins > 0 && coins <= 1_000_000) {
+          codes[k.trim().toLowerCase()] = { coins };
+        }
+      }
+    }
+  } catch {
+    // ignore malformed env value
+  }
+  return codes;
+}
+
+/**
  * Processes all store purchases and reward claims authoritatively on the server.
  */
 export function executeServerStoreAction(
@@ -436,7 +465,7 @@ export function executeServerStoreAction(
   user.unlockedEmotePacks = user.unlockedEmotePacks || [];
   user.unlockedCategories = user.unlockedCategories || [];
   user.unlockedAvatars = user.unlockedAvatars || [];
-  user.unlockedOnlineModes = Array.from(new Set([...(user.unlockedOnlineModes || []), 'SPEED_REVEAL_20S']));
+  user.unlockedOnlineModes = Array.from(new Set(user.unlockedOnlineModes || []));
   user.unlockedTitles = user.unlockedTitles || ['مستكشف الحروف'];
   user.unlockedCosmetics = user.unlockedCosmetics || [];
   user.claimedSeasonTiers = user.claimedSeasonTiers || [];
@@ -564,24 +593,56 @@ export function executeServerStoreAction(
     case 'BUY_BATTLE_CARD': {
       const card = BATTLE_CARD_ITEMS.find(c => c.id === payload?.itemId);
       if (!card) return { ok: false, status: 404, error: 'الكرت غير موجود' };
+      if (user.coins < card.coinPrice) {
+        return { ok: false, status: 400, error: 'رصيد العملات غير كافٍ لشراء هذا الكرت' };
+      }
+      user.coins -= card.coinPrice;
       user.battleCards[card.id] = (user.battleCards[card.id] || 0) + 1;
-      return { ok: true, status: 200, message: `الكرت «${card.name}» مجاني ومفتوح للجميع داخل الأونلاين!` };
+      return { ok: true, status: 200, message: `تم شراء «${card.name}»! رصيدك منه: ${user.battleCards[card.id]}` };
     }
 
     case 'BUY_BATTLE_CARD_BUNDLE': {
+      if (user.coins < BATTLE_CARD_BUNDLE_PRICE) {
+        return { ok: false, status: 400, error: 'رصيد العملات غير كافٍ لشراء باقة الكروت' };
+      }
+      user.coins -= BATTLE_CARD_BUNDLE_PRICE;
       user.battleCards.CARD_FREEZE_OPPONENT = (user.battleCards.CARD_FREEZE_OPPONENT || 0) + 1;
       user.battleCards.CARD_SANDSTORM = (user.battleCards.CARD_SANDSTORM || 0) + 1;
       user.battleCards.CARD_SHIELD = (user.battleCards.CARD_SHIELD || 0) + 1;
-      return { ok: true, status: 200, message: 'جميع كروت الأونلاين مفتوحة ومجانية للجميع!' };
+      return { ok: true, status: 200, message: 'تم شراء باقة الكروت (تجميد + عاصفة + درع)!' };
     }
 
     case 'BUY_ONLINE_MODE': {
       const modeDef = ONLINE_MODE_ITEMS.find(m => m.id === payload?.modeId);
       if (!modeDef) return { ok: false, status: 404, error: 'نمط اللعب غير موجود' };
-      if (!user.unlockedOnlineModes.includes(modeDef.id)) {
-        user.unlockedOnlineModes.push(modeDef.id);
+      if (user.unlockedOnlineModes.includes(modeDef.id)) {
+        return { ok: false, status: 409, error: 'هذا المود مفتوح لديك بالفعل' };
       }
-      return { ok: true, status: 200, message: `«${modeDef.name}» مفتوح مجاناً للجميع!` };
+      if (user.coins < modeDef.coinPrice) {
+        return { ok: false, status: 400, error: 'رصيد العملات غير كافٍ لفتح هذا المود' };
+      }
+      user.coins -= modeDef.coinPrice;
+      user.unlockedOnlineModes.push(modeDef.id);
+      return { ok: true, status: 200, message: `تم فتح «${modeDef.name}»!` };
+    }
+
+    case 'REDEEM_CODE': {
+      // Promo codes: one redemption per account. Guests cannot redeem (prevents throw-away accounts).
+      if (String(user.username || '').startsWith('guest_')) {
+        return { ok: false, status: 403, error: 'أنشئ حساباً أولاً لاستخدام الأكواد' };
+      }
+      const codeKey = String(payload?.code ?? '').trim().toLowerCase();
+      const promo = codeKey ? getPromoCodes()[codeKey] : undefined;
+      if (!promo) {
+        return { ok: false, status: 400, error: 'الكود غير صحيح' };
+      }
+      user.redeemedPromoCodes = Array.isArray(user.redeemedPromoCodes) ? user.redeemedPromoCodes : [];
+      if (user.redeemedPromoCodes.includes(codeKey)) {
+        return { ok: false, status: 409, error: 'استخدمت هذا الكود من قبل' };
+      }
+      user.redeemedPromoCodes.push(codeKey);
+      user.coins = (user.coins || 0) + promo.coins;
+      return { ok: true, status: 200, message: `تم تفعيل الكود! أضيف ${promo.coins.toLocaleString('en-US')} عملة لرصيدك 🎉`, coinsDelta: promo.coins };
     }
 
     case 'BUY_OR_EQUIP_BOARD_THEME': {
