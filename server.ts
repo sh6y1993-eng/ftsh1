@@ -2591,6 +2591,186 @@ app.get('/api/auth/me', (req, res) => {
 });
 
 // Generate a signed single-use recovery code for the authenticated account owner
+// ----------------------------------------------------------------------------
+// FORGOT PASSWORD BY EMAIL (6-digit code, 15 minutes, max 5 attempts)
+// - The code is only ever sent to the e-mail address stored on the account.
+// - Responses never reveal whether an e-mail has an account.
+// - Codes live in memory only (never in the DB / Supabase mirror); a server restart simply voids them.
+// - Imported accounts with an untrusted credential state (credentialReviewRequired) are excluded:
+//   their e-mail was never verified, so they keep using the verified recovery path.
+// ----------------------------------------------------------------------------
+const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_RESEND_COOLDOWN_MS = 60 * 1000;
+interface PasswordResetEntry {
+  userId: string;
+  username: string;
+  salt: string;
+  codeHash: string;
+  expiresAt: number;
+  sentAt: number;
+  attempts: number;
+}
+const passwordResetStore = new Map<string, PasswordResetEntry>();
+const passwordResetIpRate = new Map<string, number[]>();
+const passwordResetEmailRate = new Map<string, number[]>();
+
+function hashPasswordResetCode(code: string, salt: string): string {
+  return crypto.createHash('sha256').update(`${salt}:${code}`).digest('hex');
+}
+
+function requestIpKey(req: express.Request): string {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || String(req.socket?.remoteAddress || 'unknown');
+}
+
+function findResettableUserByEmail(emailLower: string): UserRecord | null {
+  const matches = Object.values(db.users).filter(
+    u =>
+      u.email &&
+      u.email.trim().toLowerCase() === emailLower &&
+      !u.credentialReviewRequired &&
+      !isLockedAccountUsername(u.username)
+  );
+  if (matches.length === 0) return null;
+  // Several accounts may share one e-mail: use the most recently created one (the e-mail names it).
+  matches.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return matches[0];
+}
+
+async function sendPasswordResetEmail(to: string, username: string, code: string): Promise<'SENT' | 'NOT_CONFIGURED' | 'FAILED'> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.PASSWORD_RESET_FROM_EMAIL;
+  if (!apiKey || !from) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[password-reset] e-mail not configured; dev code for ${to}: ${code}`);
+    }
+    return 'NOT_CONFIGURED';
+  }
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from,
+        to: [to],
+        subject: 'رمز استرجاع كلمة المرور - فتّشها',
+        html:
+          `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.8">` +
+          `<p>مرحباً،</p>` +
+          `<p>رمز استرجاع كلمة المرور لحسابك <b>${username.replace(/[<>&"]/g, '')}</b> في لعبة فتّشها:</p>` +
+          `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;direction:ltr">${code}</p>` +
+          `<p>الرمز صالح لمدة 15 دقيقة. إذا لم تطلب ذلك فتجاهل هذه الرسالة، حسابك بأمان.</p>` +
+          `</div>`
+      })
+    });
+    return r.ok ? 'SENT' : 'FAILED';
+  } catch {
+    return 'FAILED';
+  }
+}
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const emailLower = String(req.body?.email || '').trim().toLowerCase();
+  if (!emailLower || emailLower.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLower)) {
+    return res.status(400).json({ success: false, error: 'يرجى إدخال بريد إلكتروني صحيح' });
+  }
+  if (
+    !consumeRateLimit(passwordResetIpRate, requestIpKey(req), 10, 15 * 60 * 1000) ||
+    !consumeRateLimit(passwordResetEmailRate, emailLower, 3, 15 * 60 * 1000)
+  ) {
+    return res.status(429).json({ success: false, code: 'RATE_LIMITED', error: 'محاولات كثيرة، انتظر قليلاً ثم حاول مرة أخرى' });
+  }
+
+  let user = findResettableUserByEmail(emailLower);
+  if (!user && db === prodDb && !isTestDbRequest(req)) {
+    await hydrateSingleProductionUserFromSupabase(emailLower);
+    user = findResettableUserByEmail(emailLower);
+  }
+
+  // Same answer whether or not the account exists
+  const generic = { success: true, message: 'إذا كان هذا البريد مسجلاً لدينا فقد أرسلنا إليه رمزاً مكوناً من 6 أرقام.' };
+  if (!user) return res.json(generic);
+
+  const existing = passwordResetStore.get(emailLower);
+  if (existing && Date.now() - existing.sentAt < PASSWORD_RESET_RESEND_COOLDOWN_MS) {
+    return res.json(generic);
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const salt = crypto.randomBytes(16).toString('hex');
+  passwordResetStore.set(emailLower, {
+    userId: user.id,
+    username: user.username,
+    salt,
+    codeHash: hashPasswordResetCode(code, salt),
+    expiresAt: Date.now() + PASSWORD_RESET_TTL_MS,
+    sentAt: Date.now(),
+    attempts: 0
+  });
+
+  const sent = await sendPasswordResetEmail(emailLower, user.username, code);
+  if (sent === 'NOT_CONFIGURED' && process.env.NODE_ENV === 'production') {
+    passwordResetStore.delete(emailLower);
+    return res.status(503).json({ success: false, code: 'EMAIL_NOT_CONFIGURED', error: 'خدمة استرجاع كلمة المرور غير مفعلة حالياً. تواصل مع الدعم.' });
+  }
+  if (sent === 'FAILED') {
+    passwordResetStore.delete(emailLower);
+    return res.status(502).json({ success: false, code: 'EMAIL_SEND_FAILED', error: 'تعذر إرسال الرسالة الآن، حاول بعد قليل.' });
+  }
+  return res.json(generic);
+});
+
+app.post('/api/auth/reset-password', (req, res) => {
+  const emailLower = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').trim();
+  const newPassword = req.body?.newPassword;
+  if (!emailLower || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ success: false, error: 'أدخل الرمز المكوّن من 6 أرقام' });
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+    return res.status(400).json({ success: false, error: 'يرجى إدخال كلمة مرور لا تقل عن 6 خانات' });
+  }
+  if (/^fts_pw_[0-9a-f]{16}$/.test(newPassword.trim())) {
+    return res.status(400).json({ success: false, error: 'كلمة المرور غير صالحة' });
+  }
+  if (!consumeRateLimit(passwordResetIpRate, `verify:${requestIpKey(req)}`, 30, 15 * 60 * 1000)) {
+    return res.status(429).json({ success: false, code: 'RATE_LIMITED', error: 'محاولات كثيرة، انتظر قليلاً ثم حاول مرة أخرى' });
+  }
+
+  const invalid = { success: false, code: 'INVALID_CODE', error: 'الرمز غير صحيح أو انتهت صلاحيته. اطلب رمزاً جديداً.' };
+  const entry = passwordResetStore.get(emailLower);
+  if (!entry || Date.now() > entry.expiresAt) {
+    passwordResetStore.delete(emailLower);
+    return res.status(400).json(invalid);
+  }
+  entry.attempts += 1;
+  if (entry.attempts > PASSWORD_RESET_MAX_ATTEMPTS) {
+    passwordResetStore.delete(emailLower);
+    return res.status(400).json(invalid);
+  }
+  const given = Buffer.from(hashPasswordResetCode(code, entry.salt), 'hex');
+  const expected = Buffer.from(entry.codeHash, 'hex');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    return res.status(400).json(invalid);
+  }
+
+  const user = findResettableUserByEmail(emailLower);
+  if (!user || user.id !== entry.userId) {
+    passwordResetStore.delete(emailLower);
+    return res.status(400).json(invalid);
+  }
+
+  user.passwordHash = hashPasswordScrypt(newPassword);
+  ensureUserFields(user);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  passwordResetStore.delete(emailLower);
+  return res.json({ success: true, username: user.username });
+});
+
 app.post('/api/auth/recovery-code', (req, res) => {
   const { username } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);

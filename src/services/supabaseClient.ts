@@ -1402,6 +1402,55 @@ export function clearPasswordSetupRequired(username: string): void {
 }
 
 /** Uses a single-use recovery code (from support or saved by the owner) through the server only. */
+// Forgot password by e-mail: the server mails a 6-digit code to the address saved on the account.
+export async function requestPasswordResetCode(email: string): Promise<{ ok: boolean; error?: string }> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+  try {
+    const res = await apiFetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.success) return { ok: true };
+    return { ok: false, error: data?.error || 'تعذر إرسال الرمز الآن، حاول مرة أخرى.' };
+  } catch {
+    return { ok: false, error: 'تعذر الاتصال بالخادم. تأكد من الإنترنت ثم حاول مرة أخرى.' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function resetPasswordWithEmailCode(params: {
+  email: string;
+  code: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; username?: string; error?: string }> {
+  try {
+    const res = await apiFetch('/api/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: params.email.trim().toLowerCase(),
+        code: params.code.trim(),
+        newPassword: params.newPassword
+      })
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.success && data.username) {
+      // Replace any stale offline password hash so the old password stops working here too
+      const key = normalizeUsernameKey(String(data.username));
+      saveLocalPasswordHash(key, hashPassword(key, params.newPassword));
+      return { ok: true, username: String(data.username) };
+    }
+    return { ok: false, error: data?.error || 'تعذر تغيير كلمة المرور، حاول مرة أخرى.' };
+  } catch {
+    return { ok: false, error: 'تعذر الاتصال بالخادم. تأكد من الإنترنت ثم حاول مرة أخرى.' };
+  }
+}
+
 export async function recoverAccountWithCode(rawCode: string): Promise<PlayerProfile> {
   const code = (rawCode || '').trim();
   if (!code.startsWith('FTS-REC.')) {
