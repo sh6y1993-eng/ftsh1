@@ -84,5 +84,9 @@ const fit = read('src/components/FitToScreen.tsx');
 check('FitToScreen is direction-independent (absolute + top-left origin, no margin-left hack)', /position: 'absolute'/.test(fit) && /transformOrigin: 'top left'/.test(fit) && !/marginLeft/.test(fit));
 check('FitToScreen falls back to scrolling instead of cutting content (needsScroll)', /needsScroll/.test(fit) && /overflowY: needsScroll/.test(fit));
 
+const onlineSrc = read('src/screens/OnlineGameScreen.tsx');
+check('Speed mode shows an always-visible turn indicator above the board', onlineSrc.includes('data-testid="turn-indicator"') && onlineSrc.indexOf('turn-indicator') < onlineSrc.indexOf('<GameBoard'));
+check('Speed mode alerts (sound + haptic) when the turn becomes mine', /wasMyTurnRef/.test(onlineSrc) && /triggerHapticVictory\(\)/.test(onlineSrc));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

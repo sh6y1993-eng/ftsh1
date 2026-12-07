@@ -34,7 +34,7 @@ import {
   saveUserToLocalMap,
   syncProfileWithSupabase
 } from '../services/supabaseClient';
-import { resolveWebSocketUrl } from '../utils/iosNative';
+import { resolveWebSocketUrl, triggerHapticVictory } from '../utils/iosNative';
 import { FitToScreen } from '../components/FitToScreen';
 
 const BATTLE_CARD_COOLDOWN_SECONDS = 120;
@@ -1414,6 +1414,17 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     }, 1000);
     return () => clearInterval(timer);
   }, [myFrozenSeconds, mySandstormSeconds, myBlindWordsSeconds, hasCardCooldown, oppDebuffs]);
+
+  // SPEED_REVEAL_20S: tell the player the moment the turn becomes theirs (sound + haptic)
+  const wasMyTurnRef = React.useRef(false);
+  const isMyActiveTurn = isSpeedMode && !gameFinished && Number(playerDeadlines[playerId]) > 0;
+  useEffect(() => {
+    if (isMyActiveTurn && !wasMyTurnRef.current) {
+      sounds.playHint();
+      void triggerHapticVictory();
+    }
+    wasMyTurnRef.current = isMyActiveTurn;
+  }, [isMyActiveTurn]);
 
   // Clear flash banner after 2.6 seconds
   useEffect(() => {
@@ -3085,6 +3096,38 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
             </span>
           </div>
         )}
+
+      {/* SPEED_REVEAL_20S: always-visible turn indicator right above the board */}
+      {isSpeedMode && !gameFinished && (() => {
+        const activeId = Object.keys(playerDeadlines).find(id => Number(playerDeadlines[id]) > 0);
+        const activeName = activeId ? room.players?.[activeId]?.displayName || 'المنافس' : '';
+        const rem = activeId ? speedRemaining[activeId] ?? 20 : 20;
+        const mine = Boolean(activeId) && String(activeId) === String(playerId);
+        return (
+          <div
+            data-testid="turn-indicator"
+            className={`rounded-2xl border-2 px-3 py-2 text-center font-black transition-colors ${
+              !activeId
+                ? 'bg-slate-900/80 border-slate-700 text-slate-400'
+                : mine
+                ? `bg-emerald-500/25 border-emerald-300 text-emerald-100 shadow-[0_0_18px_rgba(52,211,153,0.55)] ${rem <= 5 ? 'animate-pulse' : ''}`
+                : 'bg-slate-900/80 border-slate-600 text-slate-300'
+            }`}
+          >
+            <div className="text-base leading-tight">
+              {!activeId ? '⏳ بانتظار بدء الدور…' : mine ? `🟢 دورك الآن — ${rem}ث` : `⏳ دور ${activeName} — ${rem}ث`}
+            </div>
+            {activeId && (
+              <div className="mt-1.5 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${mine ? (rem <= 5 ? 'bg-rose-400' : 'bg-emerald-300') : 'bg-slate-500'}`}
+                  style={{ width: `${Math.max(0, Math.min(100, (rem / 20) * 100))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Game Board with Live Multi-Opponent Selection Cursors & Active Battle Card Effects */}
       <div className="flex justify-center py-1">
