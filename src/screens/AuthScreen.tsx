@@ -26,6 +26,9 @@ interface AuthScreenProps {
   initialError?: string;
 }
 
+// الميزة موجّلة: اجعلها true لإعادة تفعيل "نسيت كلمة المرور" بعد ضبط البريد (Brevo) على الخادم.
+const FORGOT_PASSWORD_ENABLED = false;
+
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onLoginSuccess,
   onNavigate,
@@ -796,7 +799,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 />
               </div>
 
-              {!registerStepWithEmail && (
+              {FORGOT_PASSWORD_ENABLED && !registerStepWithEmail && (
                 <button
                   type="button"
                   onClick={openForgot}
