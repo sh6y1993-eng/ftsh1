@@ -170,7 +170,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       setStatusBanner(
         isReplay
           ? tvMode
-            ? '📺 وضع التلفزيون (Android TV): تم تثبيت ترتيب الحروف بنفس مواقعها الأصلية!'
+            ? '📺 وضع الشاشة الكبيرة: تم تثبيت ترتيب الحروف بنفس مواقعها الأصلية!'
             : '🔀 وضع الهاتف: تم تغيير وترتيب مواقع الحروف لشبكة جديدة وتحدٍ متجدد!'
           : ''
       );
