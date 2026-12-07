@@ -539,13 +539,14 @@ async function runSuite() {
     const pbxproj = fs.readFileSync(path.resolve('ios/App/App.xcodeproj/project.pbxproj'), 'utf-8');
     check(
       '9. iOS Xcode Project',
-      'project.pbxproj links PrivacyInfo.xcprivacy, keeps TARGETED_DEVICE_FAMILY="1,2" (App Store rejects updates that drop iPad, ITMS-90101), CAPACITOR_DEBUG=false, removes COCOAPODS, uses Apple Distribution',
+      'project.pbxproj links PrivacyInfo.xcprivacy, keeps TARGETED_DEVICE_FAMILY="1,2" (App Store rejects updates that drop iPad, ITMS-90101), CAPACITOR_DEBUG=false, removes COCOAPODS, automatic signing without a conflicting manual identity',
       pbxproj.includes('PrivacyInfo.xcprivacy in Resources') &&
         pbxproj.includes('TARGETED_DEVICE_FAMILY = "1,2"') &&
         !pbxproj.includes('TARGETED_DEVICE_FAMILY = "1";') &&
         pbxproj.includes('CAPACITOR_DEBUG = false') &&
         !pbxproj.includes('COCOAPODS') &&
-        pbxproj.includes('CODE_SIGN_IDENTITY = "Apple Distribution"')
+        !pbxproj.includes('CODE_SIGN_IDENTITY = "Apple Distribution"') &&
+        pbxproj.includes('CODE_SIGN_STYLE = Automatic')
     );
 
     const sceneDelegate = fs.readFileSync(path.resolve('ios/App/App/SceneDelegate.swift'), 'utf-8');
