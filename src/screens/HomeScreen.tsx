@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { PlayerProfile, ScreenState, FriendProfileSummary } from '../types/game';
-import { Bell, Plus, X, Sparkles, Flame, Users, UserPlus, LogOut } from 'lucide-react';
+import { Bell, Plus, Flame, Users, UserPlus, LogOut } from 'lucide-react';
 import { DailyChallengesModal } from '../components/DailyChallengesModal';
 import { DailyStreakModal } from '../components/DailyStreakModal';
 import { FriendsModal } from '../components/FriendsModal';
+import { NotificationsModal } from '../components/NotificationsModal';
 import { FitToScreen } from '../components/FitToScreen';
 import { StoreModal } from '../components/StoreModal';
 import { getNameGlowClass } from '../engine/gameCategories';
@@ -183,10 +184,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 sounds.playTap();
                 setActiveModal('NOTIFICATIONS');
               }}
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#092b3e]/90 hover:bg-[#0d3850] border border-[#22506a] flex items-center justify-center text-white shadow-md active:scale-95 transition-all cursor-pointer"
+              className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#092b3e]/90 hover:bg-[#0d3850] border border-[#22506a] flex items-center justify-center text-white shadow-md active:scale-95 transition-all cursor-pointer"
               title="الإشعارات"
             >
               <Bell className="w-5 h-5 fill-white text-white" />
+              {friendsBadge > 0 && (
+                <span
+                  data-testid="bell-badge"
+                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow animate-pulse"
+                >
+                  {friendsBadge > 9 ? '9+' : friendsBadge}
+                </span>
+              )}
             </button>
 
             <button
@@ -805,57 +814,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         }}
       />
 
-      {/* Notifications Modal (الإشعارات) */}
-      {activeModal === 'NOTIFICATIONS' && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#072233] border border-[#2d5b75] rounded-3xl p-6 max-w-sm w-full text-right shadow-2xl animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <span>تنبيهات فتّشها</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 text-xs text-slate-300 mb-5">
-              <div className="p-3 rounded-2xl bg-[#041622] border border-[#25465c]">
-                <span className="font-bold text-lime-400 block mb-0.5">مكافأة الدخول اليومي جاهزة! 🎁</span>
-                <span>استلم عملاتك المجانية من قسم «المهام» وتحدَّ أصدقاءك في الغرف المباشرة.</span>
-              </div>
-              <div className="p-3 rounded-2xl bg-[#041622] border border-[#25465c]">
-                <span className="font-bold text-sky-400 block mb-0.5">تحديث التحليلات والرسوم البيانية 📊</span>
-                <span>اضغط على صورتك الرمزية لاستعراض منحنى سرعتك ودقتك في حل المراحل.</span>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null);
-                  onNavigate('AUTH');
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs"
-              >
-                صفحة تسجيل الدخول
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="flex-1 py-2.5 rounded-xl bg-lime-400 text-slate-950 font-black text-xs"
-              >
-                حسناً
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Notifications Modal (الإشعارات): real friend requests + room invites */}
+      <NotificationsModal
+        isOpen={activeModal === 'NOTIFICATIONS'}
+        onClose={() => setActiveModal(null)}
+        currentUser={user}
+        onJoinRoomCode={code => {
+          setActiveModal(null);
+          if (onJoinFriendRoom) {
+            onJoinFriendRoom(code);
+          } else {
+            onNavigate('ONLINE_JOIN');
+          }
+        }}
+        onOpenFriends={() => setActiveModal('FRIENDS')}
+      />
 
       {/* Friends & Direct Invites Modal */}
       <FriendsModal
