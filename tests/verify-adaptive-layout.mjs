@@ -84,5 +84,11 @@ const fit = read('src/components/FitToScreen.tsx');
 check('FitToScreen is direction-independent (absolute + top-left origin, no margin-left hack)', /position: 'absolute'/.test(fit) && /transformOrigin: 'top left'/.test(fit) && !/marginLeft/.test(fit));
 check('FitToScreen falls back to scrolling instead of cutting content (needsScroll)', /needsScroll/.test(fit) && /overflowY: needsScroll/.test(fit));
 
+check('Solo play never waits on a dead network (4s timeout, local fallback)', soloSrc.includes('SOLO_NETWORK_TIMEOUT_MS') && soloSrc.includes('controller.abort()'));
+const localSrc = read('src/screens/LocalMultiGameScreen.tsx');
+check('Local multiplayer makes no network calls (works offline)', !/\bfetch\(|apiFetch|WebSocket|XMLHttpRequest/.test(localSrc));
+const indexHtml = read('index.html');
+check('No external fonts/CDN scripts needed to start the app', !/fonts\.googleapis|cdn\.|<script[^>]+src="https?:/.test(indexHtml));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

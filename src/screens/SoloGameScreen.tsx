@@ -42,7 +42,17 @@ import {
   X
 } from 'lucide-react';
 import { sounds } from '../utils/audio';
-import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
+import { apiFetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
+
+// Every server call in solo play has a local fallback, so never let a dead / slow network
+// (airplane mode, weak signal, sleeping server) keep the player waiting: give up after 4s.
+const SOLO_NETWORK_TIMEOUT_MS = 4000;
+function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (typeof AbortController === 'undefined' || init?.signal) return apiFetch(input, init);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SOLO_NETWORK_TIMEOUT_MS);
+  return apiFetch(input, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 interface SoloGameScreenProps {
   category: Category;
