@@ -69,13 +69,17 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
         ref={innerRef}
         style={
           {
+            // Absolutely positioned from the left edge so the maths is identical in LTR and RTL pages
+            // (a negative margin-left only works in LTR and pushed Arabic pages off to the left).
+            position: 'absolute',
+            top: 0,
+            left: 0,
             display: 'flex',
             flexDirection: 'column',
             width: fitted ? `${100 / scale}%` : '100%',
-            marginLeft: fitted ? `${(100 - 100 / scale) / 2}%` : 0,
             minHeight: fitted ? `${100 / scale}%` : '100%',
             transform: fitted ? `scale(${scale})` : undefined,
-            transformOrigin: 'top center',
+            transformOrigin: 'top left',
             '--fit-vw': fitted ? `calc(1vw / ${scale})` : '1vw'
           } as React.CSSProperties
         }

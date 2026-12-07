@@ -77,6 +77,7 @@ for (const f of ['SoloGameScreen', 'OnlineGameScreen', 'LocalMultiGameScreen', '
   check(`${f}: no fixed overlay / modal inside FitToScreen`, ok);
 }
 const fit = read('src/components/FitToScreen.tsx');
+check('FitToScreen is direction-independent (absolute + top-left origin, no margin-left hack)', /position: 'absolute'/.test(fit) && /transformOrigin: 'top left'/.test(fit) && !/marginLeft/.test(fit));
 check('FitToScreen falls back to scrolling instead of cutting content (needsScroll)', /needsScroll/.test(fit) && /overflowY: needsScroll/.test(fit));
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
