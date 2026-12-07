@@ -813,6 +813,9 @@ export const StoreModal: React.FC<StoreModalProps> = ({
                   <p className="text-xs text-slate-300 font-bold">
                     افتح الصندوق واربح مكافأة عشوائية: حتى 300 عملة، كروت أونلاين نادرة، معززات، أو طاولة المباركية التراثية!
                   </p>
+                  <p className="text-[10px] text-slate-400 font-bold leading-relaxed" data-testid="mystery-odds">
+                    نسب الحصول على كل مكافأة (متساوية، 1 من 9 ≈ 11.1% لكل واحدة): 150 عملة • 300 عملة • 4 تلميحات • 2× كرت تجميد الخصم • 2× كرت سرقة النقاط • 2× كرت العاصفة الرملية • 2× مضاعف العملات والخبرة • 2× تجميد الوقت • طاولة المباركية.
+                  </p>
                   {mysteryResult && (
                     <div className="mt-2 px-3 py-1.5 rounded-xl bg-purple-500/20 border border-purple-400 text-purple-100 text-xs font-black inline-flex items-center gap-2 animate-bounce">
                       <span>🎁 [{mysteryResult.rarity}]</span>
