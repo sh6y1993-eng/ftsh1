@@ -555,6 +555,20 @@ async function runSuite() {
     const postClone = fs.readFileSync(path.resolve('ios/App/ci_scripts/ci_post_clone.sh'), 'utf-8');
     check('9. Xcode Cloud Script', 'ci_post_clone.sh restricts supported orientations to Portrait only', !postClone.includes('Landscape') && !postClone.includes('UpsideDown'));
 
+    // Account switching: the Home "friends" tab must open the Friends modal and never a picker that lets a
+    // device enter another player's account.
+    const homeSrc = fs.readFileSync(path.resolve('src/screens/HomeScreen.tsx'), 'utf-8');
+    const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf-8');
+    const selectorSrc = fs.readFileSync(path.resolve('src/screens/ProfileSelectorScreen.tsx'), 'utf-8');
+    check(
+      '12. No account switching',
+      'Home tab opens FriendsModal, PROFILES picker is unreachable, selector never adopts another player',
+      !/onNavigate\('PROFILES'\)/.test(homeSrc) &&
+        !/<ProfileSelectorScreen/.test(appSrc) &&
+        /currentProfile\.username !== profile\.username/.test(selectorSrc) &&
+        !/onSelectProfile\(profile\)/.test(selectorSrc)
+    );
+
     // Backups & atomic persistence
     // `backups/` is git-ignored, so the one-off pre-remediation snapshot only exists on the original dev machine.
     // It is reported when present but must not fail the check on a clean checkout / CI.

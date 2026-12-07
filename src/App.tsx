@@ -17,7 +17,6 @@ import { CATEGORIES, getLevelConfig } from './engine/gameCategories';
 import { Navbar } from './components/Navbar';
 import { SplashScreen } from './screens/SplashScreen';
 import { AuthScreen } from './screens/AuthScreen';
-import { ProfileSelectorScreen } from './screens/ProfileSelectorScreen';
 import { processUnfinishedIapTransactions, startIapTransactionListener } from './services/iapService';
 import { HomeScreen } from './screens/HomeScreen';
 import { GameModeScreen } from './screens/GameModeScreen';
@@ -138,6 +137,12 @@ export default function App() {
       saveUserToLocalMap(profile);
     }
   };
+
+  // Security: the legacy "who is playing" picker listed every player and let the device switch into any of
+  // them. Accounts are only entered by logging in, so that screen is no longer reachable.
+  useEffect(() => {
+    if (currentScreen === 'PROFILES') setCurrentScreen('HOME');
+  }, [currentScreen]);
 
   const handleLogout = () => {
     sounds.playTap();
@@ -901,13 +906,6 @@ export default function App() {
           />
         )}
 
-        {currentScreen === 'PROFILES' && (
-          <ProfileSelectorScreen
-            currentProfile={activeProfile}
-            onSelectProfile={handleSelectActiveProfile}
-            onNavigate={setCurrentScreen}
-          />
-        )}
 
         {(currentScreen === 'HOME' || currentScreen === 'MODE_SELECT') && (
           <HomeScreen

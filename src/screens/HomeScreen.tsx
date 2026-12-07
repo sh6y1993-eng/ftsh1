@@ -712,7 +712,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               onClick={() => {
                 sounds.playTap();
-                onNavigate('PROFILES');
+                setActiveModal('FRIENDS');
               }}
               className="flex flex-col items-center gap-1 text-[#7ea1b7] hover:text-white transition-colors cursor-pointer"
             >

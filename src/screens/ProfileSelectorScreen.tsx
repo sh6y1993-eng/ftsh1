@@ -44,22 +44,29 @@ export const ProfileSelectorScreen: React.FC<ProfileSelectorScreenProps> = ({
     fetchUsers();
   }, []);
 
+  // Security: selecting another player must never switch the device into that account. The server only returns
+  // a profile for the verified owner (/api/auth/me), and there is no client-side fallback to public data.
   const handleSelect = async (profile: PlayerProfile) => {
     sounds.playTap();
+    setErrorMsg('');
+    if (!currentProfile || currentProfile.username !== profile.username) {
+      setErrorMsg('لا يمكن الدخول إلى حساب لاعب آخر. سجّل الدخول بحسابك.');
+      return;
+    }
     try {
       const res = await fetch('/api/auth/me', {
         headers: { 'x-user-id': profile.username }
       });
       const data = await res.json();
-      if (data.success && data.user) {
+      if (data.success && data.user && data.user.username === currentProfile.username) {
         onSelectProfile(data.user);
+        onNavigate('HOME');
       } else {
-        onSelectProfile(profile);
+        setErrorMsg('تعذر التحقق من الحساب.');
       }
     } catch {
-      onSelectProfile(profile);
+      setErrorMsg('تعذر الاتصال بالخادم.');
     }
-    onNavigate('HOME');
   };
 
   const handleCreateNew = async (e: React.FormEvent) => {
