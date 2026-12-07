@@ -872,6 +872,12 @@ async function runSuite() {
   // =========================================================================
   {
     // 1) Verify userA starts with SPEED_REVEAL_20S unlocked for free and 0 coins are deducted when creating a room
+    // The mode is now bought with coins: redeem the promo code, then unlock the mode, before creating any speed room
+    const redeemA = await api('/api/store/action', 'POST', { username: userA, action: 'REDEEM_CODE', requestId: 'test_redeem_a', payload: { code: 'AJM93' } }, tokenA);
+    const buyModeA = await api('/api/store/action', 'POST', { username: userA, action: 'BUY_ONLINE_MODE', requestId: 'test_mode_a', payload: { modeId: 'SPEED_REVEAL_20S' } }, tokenA);
+    if (redeemA.status !== 200 || buyModeA.status !== 200) {
+      console.log(`[8B setup] redeem=${redeemA.status} buyMode=${buyModeA.status}`);
+    }
     const meBeforeFree = await api(`/api/auth/me?username=${encodeURIComponent(userA)}`, 'GET', null, tokenA);
     const coinsBeforeFree = meBeforeFree.data?.user?.coins ?? 0;
 

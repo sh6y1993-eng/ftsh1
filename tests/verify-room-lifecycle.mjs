@@ -143,6 +143,9 @@ async function partOneLiveServer() {
   );
 
   // ---- A second create after the window or in another mode is a new room
+  // The speed mode is bought with coins: redeem the promo code, then unlock it for this host
+  await api('/api/store/action', 'POST', { username: A, action: 'REDEEM_CODE', requestId: 'lc_redeem', payload: { code: 'ajm93' } }, tA);
+  await api('/api/store/action', 'POST', { username: A, action: 'BUY_ONLINE_MODE', requestId: 'lc_mode', payload: { modeId: 'SPEED_REVEAL_20S' } }, tA);
   const otherMode = await api('/api/rooms/create', 'POST', {
     roomName: 'غرفة سرعة', player: playerA, isPublic: false, stagesCount: 1, gameMode: 'SPEED_REVEAL_20S'
   }, tA);

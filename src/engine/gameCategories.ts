@@ -1130,6 +1130,9 @@ export const POWER_UP_ITEMS: PowerUpDefinition[] = [
   }
 ];
 
+/** Coin price of the 3-card bundle (freeze + sandstorm + shield, one of each). */
+export const BATTLE_CARD_BUNDLE_PRICE = 120;
+
 export const BATTLE_CARD_ITEMS: BattleCardDefinition[] = [
   {
     id: 'CARD_FREEZE_OPPONENT',
@@ -1137,7 +1140,7 @@ export const BATTLE_CARD_ITEMS: BattleCardDefinition[] = [
     shortName: 'تجميد الخصم',
     description: 'يجمّد لوحة خصمك في التحدي الأونلاين لمدة 15 ثانية ويمنعه من سحب الحروف!',
     icon: '❄️',
-    coinPrice: 0,
+    coinPrice: 60,
     kind: 'ATTACK',
     durationSec: 15,
     accentColor: '#38bdf8'
@@ -1148,7 +1151,7 @@ export const BATTLE_CARD_ITEMS: BattleCardDefinition[] = [
     shortName: 'عاصفة رملية',
     description: 'يرسل عاصفة غبار كويتية تشوش وتضبّب حروف خصمك لمدة 15 ثانية!',
     icon: '🌫️',
-    coinPrice: 0,
+    coinPrice: 50,
     kind: 'ATTACK',
     durationSec: 15,
     accentColor: '#f59e0b'
@@ -1159,7 +1162,7 @@ export const BATTLE_CARD_ITEMS: BattleCardDefinition[] = [
     shortName: 'تعمية الكلمات',
     description: 'يُخفي قائمة الكلمات المطلوبة عن شاشة الخصم لمدة 15 ثانية!',
     icon: '🙈',
-    coinPrice: 0,
+    coinPrice: 50,
     kind: 'ATTACK',
     durationSec: 15,
     accentColor: '#a855f7'
@@ -1170,7 +1173,7 @@ export const BATTLE_CARD_ITEMS: BattleCardDefinition[] = [
     shortName: 'سرقة 100 نقطة',
     description: 'يسحب 100 نقطة فوراً من رصيد خصمك في المباراة ويضيفها إلى رصيدك!',
     icon: '⚡',
-    coinPrice: 0,
+    coinPrice: 80,
     kind: 'ATTACK',
     accentColor: '#ef4444'
   },
@@ -1180,7 +1183,7 @@ export const BATTLE_CARD_ITEMS: BattleCardDefinition[] = [
     shortName: 'درع صد الهجوم',
     description: 'يحمي لوحتك ونقاطك ويصدّ تلقائياً كرت الهجوم القادم من خصمك!',
     icon: '🛡️',
-    coinPrice: 0,
+    coinPrice: 40,
     kind: 'DEFENSE',
     accentColor: '#10b981'
   }
@@ -1386,8 +1389,8 @@ export const ONLINE_MODE_ITEMS: OnlineModeDefinition[] = [
     name: 'مود التحدي الخاطف (20 ثانية)',
     shortName: 'التحدي الخاطف 20ث ⚡',
     description:
-      'مود أونلاين مجاني ومفتوح للجميع: كل لاعب له 20 ثانية لصيد كلمة مطلوبة؛ إذا انتهى وقته دون إجابة ينكشف حرف سري من الكلمات المطلوبة عند الطرف الثاني فقط دون أن يدري المخطئ!',
-    coinPrice: 0,
+      'مود أونلاين: كل لاعب له 20 ثانية لصيد كلمة مطلوبة؛ إذا انتهى وقته دون إجابة ينكشف حرف سري من الكلمات المطلوبة عند الطرف الثاني فقط دون أن يدري المخطئ!',
+    coinPrice: 500,
     icon: '⚡',
     turnSeconds: 20
   }

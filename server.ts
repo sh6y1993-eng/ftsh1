@@ -547,9 +547,6 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (!Array.isArray(user.unlockedCategories)) user.unlockedCategories = [];
   if (!Array.isArray(user.unlockedAvatars)) user.unlockedAvatars = [];
   if (!Array.isArray(user.unlockedOnlineModes)) user.unlockedOnlineModes = [];
-  if (!user.unlockedOnlineModes.includes('SPEED_REVEAL_20S')) {
-    user.unlockedOnlineModes.push('SPEED_REVEAL_20S');
-  }
   if (typeof user.isVip !== 'boolean') user.isVip = false;
   if (typeof user.seasonXp !== 'number') user.seasonXp = user.xp || 0;
   if (!Array.isArray(user.claimedSeasonTiers)) user.claimedSeasonTiers = [];
@@ -1787,6 +1784,14 @@ function removeRoomInvitesBetween(userA: string, userB: string) {
   }
 }
 
+// Online modes that are bought with coins (checked when a room is created)
+function userHasOnlineMode(user: UserRecord | undefined, mode: string): boolean {
+  if (mode === 'WORD_RACE') return true;
+  return Boolean(user && Array.isArray(user.unlockedOnlineModes) && user.unlockedOnlineModes.includes(mode));
+}
+const MODE_LOCKED_MESSAGE = 'مود التحدي الخاطف غير مفتوح لحسابك. افتحه من المتجر بالعملات.';
+
+const redeemCodeRateMap = new Map<string, number[]>();
 const friendActionRateMap = new Map<string, number[]>();
 const roomInviteRateMap = new Map<string, number[]>();
 
@@ -5421,6 +5426,9 @@ app.post('/api/store/action', (req, res) => {
 
   const cleanUser = verified.username;
   const user = verified.user;
+  if (action === 'REDEEM_CODE' && !consumeRateLimit(redeemCodeRateMap, cleanUser, 8, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'محاولات كثيرة، انتظر قليلاً ثم حاول مرة أخرى', user: sanitizeUserForClient(user) });
+  }
   const lockKey = `store-action:${cleanUser}`;
   if (!acquireAtomicLock(lockKey)) {
     return res.status(409).json({
@@ -6687,6 +6695,9 @@ app.post('/api/rooms/create', (req, res) => {
   }
 
   const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
+  if (!userHasOnlineMode(verified.user, requestedMode)) {
+    return res.status(403).json({ success: false, code: 'MODE_LOCKED', error: MODE_LOCKED_MESSAGE, message: MODE_LOCKED_MESSAGE });
+  }
 
   // Reject any attempt to supply a duplicate or custom room code from the client
   if (code !== undefined && code !== null && String(code).trim() !== '') {
@@ -8483,6 +8494,10 @@ wss.on('connection', (ws, req) => {
           }
 
           const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
+          if (!userHasOnlineMode(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
+            ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'MODE_LOCKED', message: MODE_LOCKED_MESSAGE } }));
+            break;
+          }
 
           if (code !== undefined && code !== null && String(code).trim() !== '') {
             const reqCode = String(code).trim().toUpperCase();
@@ -9249,6 +9264,22 @@ wss.on('connection', (ws, req) => {
             }));
             break;
           }
+          // Cards are consumable: each use spends one card from the player's purchased stock
+          const cardOwner = db.users[normalizeUsername(String(authenticatedUsername))];
+          const stockBefore = Math.floor(Number(cardOwner?.battleCards?.[cardId]) || 0);
+          if (!cardOwner || stockBefore < 1) {
+            ws.send(JSON.stringify({
+              type: 'BATTLE_CARD_NO_STOCK',
+              payload: { cardId, message: 'ما عندك من هذا الكرت. اشتره من المتجر بالعملات.' }
+            }));
+            break;
+          }
+          cardOwner.battleCards![cardId] = stockBefore - 1;
+          saveDatabase(db);
+          ws.send(JSON.stringify({
+            type: 'BATTLE_CARD_INVENTORY',
+            payload: { battleCards: { ...cardOwner.battleCards } }
+          }));
           senderCardUses[cardId] = Date.now();
 
           const opponents = Object.values(room.players).filter(p => p.id !== verifiedPlayerId);

@@ -489,9 +489,7 @@ export function ensureFullProfileDefaults(profile: PlayerProfile): PlayerProfile
     unlockedEmotePacks: Array.isArray(profile.unlockedEmotePacks) ? profile.unlockedEmotePacks : [],
     unlockedCategories: Array.isArray(profile.unlockedCategories) ? profile.unlockedCategories : [],
     unlockedAvatars: Array.isArray(profile.unlockedAvatars) ? profile.unlockedAvatars : [],
-    unlockedOnlineModes: Array.from(
-      new Set([...(Array.isArray(profile.unlockedOnlineModes) ? profile.unlockedOnlineModes : []), 'SPEED_REVEAL_20S'])
-    ),
+    unlockedOnlineModes: Array.isArray(profile.unlockedOnlineModes) ? Array.from(new Set(profile.unlockedOnlineModes)) : [],
     isVip: Boolean(profile.isVip),
     seasonXp: typeof profile.seasonXp === 'number' ? profile.seasonXp : profile.xp || 0,
     claimedSeasonTiers: Array.isArray(profile.claimedSeasonTiers) ? profile.claimedSeasonTiers : [],

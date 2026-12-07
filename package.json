@@ -18,6 +18,7 @@
     "test:security": "npx tsx tests/verify-security-remediation.mjs",
     "test:layout": "npx tsx tests/verify-adaptive-layout.mjs",
     "test:forgot": "node tests/verify-forgot-password.mjs",
+    "test:store": "node tests/verify-store-economy.mjs",
     "test:startup": "npx tsx tests/verify-startup-security.mjs",
     "test:all": "npx tsx tests/verify-database-recovery.mjs && npx tsx tests/verify-security-remediation.mjs && npx tsx tests/verify-startup-security.mjs",
     "ios:sync": "vite build && cap sync ios",

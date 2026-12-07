@@ -14,6 +14,7 @@ import {
   EMOTE_PACK_ITEMS,
   PREMIUM_PACK_ITEMS,
   ONLINE_MODE_ITEMS,
+  BATTLE_CARD_BUNDLE_PRICE,
   SEASON_PASS_TIERS,
   STARTER_PACK_DEF,
   VIP_PASS_PRICE,
@@ -64,6 +65,8 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [mysteryOpening, setMysteryOpening] = useState(false);
   const [mysteryResult, setMysteryResult] = useState<MysteryBoxReward | null>(null);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -127,6 +130,51 @@ export const StoreModal: React.FC<StoreModalProps> = ({
     } catch {
       return { handled: false, ok: false };
     }
+  };
+
+  // Coin purchases of online cards / modes and promo codes are always validated by the server
+  const needsInternet = () => {
+    sounds.playError();
+    showFeedback('تحتاج اتصالاً بالإنترنت لإتمام هذه العملية', false);
+  };
+
+  const handleBuyBattleCard = async (cardId: string) => {
+    if (!user) return requireCoins(0);
+    const price = BATTLE_CARD_ITEMS.find(c => c.id === cardId)?.coinPrice ?? 0;
+    if (!requireCoins(price)) return;
+    const r = await runServerStoreAction('BUY_BATTLE_CARD', { itemId: cardId });
+    if (!r.handled) needsInternet();
+  };
+
+  const handleBuyCardBundle = async () => {
+    if (!user) return requireCoins(0);
+    if (!requireCoins(BATTLE_CARD_BUNDLE_PRICE)) return;
+    const r = await runServerStoreAction('BUY_BATTLE_CARD_BUNDLE');
+    if (!r.handled) needsInternet();
+  };
+
+  const handleBuyOnlineMode = async (modeId: string, price: number) => {
+    if (!user) return requireCoins(0);
+    if (!requireCoins(price)) return;
+    const r = await runServerStoreAction('BUY_ONLINE_MODE', { modeId });
+    if (!r.handled) needsInternet();
+  };
+
+  const handleRedeemCode = async () => {
+    const code = promoCode.trim();
+    if (!user) return requireCoins(0);
+    if (!code) {
+      showFeedback('اكتب الكود أولاً', false);
+      return;
+    }
+    setPromoBusy(true);
+    const r = await runServerStoreAction('REDEEM_CODE', { code });
+    setPromoBusy(false);
+    if (!r.handled) {
+      needsInternet();
+      return;
+    }
+    if (r.ok) setPromoCode('');
   };
 
   const requireCoins = (price: number): boolean => {
@@ -641,6 +689,42 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           {activeTab === 'OFFERS' && (
             <div className="space-y-4">
               <RealMoneyStore user={user} onUpdateUser={onUpdateUser} onNavigate={onNavigate} onClose={onClose} />
+
+              {/* Promo code */}
+              <div className="p-3.5 rounded-2xl bg-[#061c2c] border border-violet-400/40" data-testid="promo-code-box">
+                <div className="text-xs font-black text-white flex items-center gap-1.5 mb-2">
+                  <Gift className="w-4 h-4 text-violet-300" />
+                  <span>عندك كود هدية؟</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={promoCode}
+                    onChange={e => setPromoCode(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') void handleRedeemCode();
+                    }}
+                    placeholder="اكتب الكود هنا"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={40}
+                    className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[#03131d] border border-violet-400/40 text-white placeholder-slate-500 text-xs text-left focus:outline-none focus:border-violet-300"
+                    data-testid="promo-code-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleRedeemCode()}
+                    disabled={promoBusy}
+                    className="px-4 py-2.5 rounded-xl bg-violet-400 hover:bg-violet-300 text-slate-950 font-black text-xs cursor-pointer shrink-0 disabled:opacity-60"
+                    data-testid="promo-code-submit"
+                  >
+                    {promoBusy ? '...' : 'تفعيل'}
+                  </button>
+                </div>
+              </div>
+
               {/* Daily & Weekly Free Rewards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="p-3.5 rounded-2xl bg-[#061c2c] border border-lime-400/40 flex items-center justify-between gap-2">
@@ -827,53 +911,78 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           )}
 
           {/* ================================================================= */}
-          {/* TAB 2: ONLINE BATTLE ACTION CARDS & ONLINE MODES (FREE FOR ALL)   */}
+          {/* TAB 2: ONLINE BATTLE ACTION CARDS & ONLINE MODES (COINS)          */}
           {/* ================================================================= */}
           {activeTab === 'CARDS' && (
             <div className="space-y-4">
-              {/* Online Game Modes (Free & Unlocked for All) */}
+              {/* Online Game Modes (unlocked once with coins) */}
               <div className="space-y-2">
-                <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
-                  <Zap className="w-4 h-4 fill-emerald-300 text-emerald-300" />
-                  <span>مودات اللعب الأونلاين (مفتوحة مجاناً للجميع ⚡):</span>
+                <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 fill-amber-300 text-amber-300" />
+                  <span>مودات اللعب الأونلاين:</span>
                 </div>
                 {ONLINE_MODE_ITEMS.map(modeItem => {
+                  const unlocked = (user?.unlockedOnlineModes || []).includes(modeItem.id);
                   return (
                     <div
                       key={modeItem.id}
-                      className="p-4 rounded-2xl bg-gradient-to-l from-emerald-500/15 via-cyan-500/15 to-[#051a29] border-2 border-emerald-400/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg"
+                      className="p-4 rounded-2xl bg-gradient-to-l from-amber-500/15 via-cyan-500/10 to-[#051a29] border-2 border-amber-400/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg"
                     >
                       <div className="space-y-1 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xl">{modeItem.icon}</span>
                           <h4 className="text-sm font-black text-white">{modeItem.name}</h4>
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/50 text-emerald-200 text-[10px] font-black">
-                            مجاني للجميع 🎁
-                          </span>
                         </div>
                         <p className="text-[11px] sm:text-xs text-slate-200 font-bold leading-relaxed">
                           {modeItem.description}
                         </p>
                       </div>
-                      <span className="px-4 py-2.5 rounded-xl font-black text-xs shrink-0 flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/50">
-                        <Check className="w-4 h-4" />
-                        <span>مفتوح مجاناً ✓</span>
-                      </span>
+                      {unlocked ? (
+                        <span className="px-4 py-2.5 rounded-xl font-black text-xs shrink-0 flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/50">
+                          <Check className="w-4 h-4" />
+                          <span>مفتوح ✓</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleBuyOnlineMode(modeItem.id, modeItem.coinPrice)}
+                          className="px-4 py-2.5 rounded-xl font-black text-xs shrink-0 bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer active:scale-95"
+                          data-testid={`buy-mode-${modeItem.id}`}
+                        >
+                          فتح المود {modeItem.coinPrice} 🪙
+                        </button>
+                      )}
                     </div>
                   );
                 })}
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-gradient-to-l from-emerald-500/15 via-sky-500/15 to-slate-900 border border-emerald-400/45 text-xs font-bold text-slate-200 leading-relaxed">
-                ⚔️ <strong className="text-white">كروت التحدي الأونلاين (مجانية ومفتوحة للجميع ⚡):</strong> استخدم كل هذه الكروت مجاناً مباشرة داخل مباريات 1 ضد 1 أونلاين للتأثير الفوري على خصمك (تجميد لوحته، عاصفة رملية، إخفاء الكلمات، سرقة 100 نقطة، أو تفعيل درع الصد)!
+              <div className="p-3.5 rounded-2xl bg-gradient-to-l from-sky-500/15 via-sky-500/10 to-slate-900 border border-sky-400/40 text-xs font-bold text-slate-200 leading-relaxed">
+                ⚔️ <strong className="text-white">كروت التحدي الأونلاين:</strong> كل استخدام داخل مباراة أونلاين يصرف كرتاً واحداً من رصيدك (تجميد لوحة الخصم، عاصفة رملية، إخفاء الكلمات، سرقة 100 نقطة، أو درع الصد). الكرت الواحد يُستخدم مرة كل دقيقتين.
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-[#051a29] border border-amber-400/45 flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-black text-white">📦 باقة الكروت (تجميد + عاصفة + درع)</div>
+                  <div className="text-[11px] text-slate-300 font-bold">كرت من كل نوع بسعر أقل من شرائها منفردة</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleBuyCardBundle()}
+                  className="px-4 py-2.5 rounded-xl font-black text-xs shrink-0 bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer active:scale-95"
+                  data-testid="buy-card-bundle"
+                >
+                  {BATTLE_CARD_BUNDLE_PRICE} 🪙
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {BATTLE_CARD_ITEMS.map(card => {
+                  const owned = user?.battleCards?.[card.id] || 0;
                   return (
                     <div
                       key={card.id}
-                      className="p-3.5 rounded-2xl bg-[#051a29] border border-emerald-500/35 flex flex-col justify-between gap-3 transition-all"
+                      className="p-3.5 rounded-2xl bg-[#051a29] border border-cyan-500/30 flex flex-col justify-between gap-3 transition-all"
                     >
                       <div className="flex items-start gap-3">
                         <div
@@ -906,12 +1015,16 @@ export const StoreModal: React.FC<StoreModalProps> = ({
 
                       <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
                         <span className="text-xs font-black text-cyan-300">
-                          الاستخدام بالأونلاين: <span className="text-emerald-300">غير محدود ∞</span>
+                          رصيدك: <span className="text-white tabular-nums">{owned}</span>
                         </span>
-                        <span className="px-3.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black text-xs flex items-center gap-1.5">
-                          <Check className="w-3.5 h-3.5" />
-                          <span>مجاني ومفتوح ✓</span>
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleBuyBattleCard(card.id)}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer active:scale-95"
+                          data-testid={`buy-card-${card.id}`}
+                        >
+                          شراء {card.coinPrice} 🪙
+                        </button>
                       </div>
                     </div>
                   );
