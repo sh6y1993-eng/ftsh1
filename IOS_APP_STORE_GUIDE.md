@@ -12,7 +12,7 @@
 | **معرّف الحزمة (Bundle Identifier)** | `com.fatteshha.kuwaitgame` | `ios/App/App.xcodeproj/project.pbxproj` |
 | **الإصدار التسويقي (Version)** | `1.0` (`MARKETING_VERSION`) | `ios/App/App.xcodeproj/project.pbxproj` |
 | **رقم البناء (Build Number)** | `8` (`CURRENT_PROJECT_VERSION`) | `ios/App/App.xcodeproj/project.pbxproj` |
-| **الأجهزة والاتجاه المعتمد** | iPhone فقط (`TARGETED_DEVICE_FAMILY = 1`) — الوضع الرأسي (`UIInterfaceOrientationPortrait`) | `ios/App/App/Info.plist` / `project.pbxproj` |
+| **الأجهزة والاتجاه المعتمد** | iPhone + iPad (`TARGETED_DEVICE_FAMILY = "1,2"`، لا يجوز إزالة iPad لأن آبل ترفض التحديث ITMS-90101) — الوضع الرأسي فقط (`UIInterfaceOrientationPortrait` مع `UIRequiresFullScreen`) | `ios/App/App/Info.plist` / `project.pbxproj` |
 | **إعفاء التشفير (Export Compliance)** | `ITSAppUsesNonExemptEncryption = false` | `ios/App/App/Info.plist` |
 | **ملف خصوصية Apple iOS 17+** | مُفعّل (`UserID`, `GameplayContent`, `EmailAddress`, `Name` + `CA92.1` لـ `UserDefaults`) | `ios/App/App/PrivacyInfo.xcprivacy` |
 | **أيقونة المتجر (App Store Icon)** | `1024×1024` RGB PNG بدون قناة شفافية (Alpha Off) | `ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` |
