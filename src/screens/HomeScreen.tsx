@@ -170,16 +170,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <div className="relative z-10 w-full flex-1 flex flex-col justify-between bg-gradient-to-b from-[#031d2d]/90 via-[#031826]/95 to-[#02121d]">
         
         {/* 1. Top Status Bar (Gems on Right, Coins in Center, Bell & Friends on Left) */}
-        <div dir="ltr" className="relative z-20 w-full max-w-6xl mx-auto flex items-center justify-between px-4 sm:px-8 pt-4 pb-2 gap-2">
+        <div dir="ltr" className="relative z-20 w-full max-w-6xl mx-auto flex flex-wrap items-center justify-between px-3 sm:px-8 pt-4 pb-2 gap-x-1.5 gap-y-2 sm:gap-2">
           {/* Left: Notification Bell & Friends Circles */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => {
                 sounds.playTap();
                 setActiveModal('NOTIFICATIONS');
               }}
-              className="w-11 h-11 rounded-full bg-[#092b3e]/90 hover:bg-[#0d3850] border border-[#22506a] flex items-center justify-center text-white shadow-md active:scale-95 transition-all cursor-pointer"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#092b3e]/90 hover:bg-[#0d3850] border border-[#22506a] flex items-center justify-center text-white shadow-md active:scale-95 transition-all cursor-pointer"
               title="الإشعارات"
             >
               <Bell className="w-5 h-5 fill-white text-white" />
@@ -191,7 +191,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 sounds.playTap();
                 setActiveModal('FRIENDS');
               }}
-              className="relative h-11 px-3.5 rounded-full bg-[#092b3e]/95 hover:bg-[#0d3850] border border-sky-400/55 flex items-center gap-1.5 text-white shadow-md active:scale-95 transition-all cursor-pointer"
+              className="relative h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-[#092b3e]/95 hover:bg-[#0d3850] border border-sky-400/55 flex items-center gap-1.5 text-white shadow-md active:scale-95 transition-all cursor-pointer"
               title="الأصدقاء والدعوات المباشرة"
             >
               <Users className="w-4 h-4 text-sky-400" />
@@ -203,7 +203,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 type="button"
                 onClick={onLogout}
-                className="h-11 px-3 rounded-full bg-rose-950/80 hover:bg-rose-900/90 border border-rose-500/45 flex items-center gap-1.5 text-rose-200 shadow-md active:scale-95 transition-all cursor-pointer"
+                className="h-10 sm:h-11 px-2.5 sm:px-3 rounded-full bg-rose-950/80 hover:bg-rose-900/90 border border-rose-500/45 flex items-center gap-1.5 text-rose-200 shadow-md active:scale-95 transition-all cursor-pointer"
                 title="تسجيل الخروج"
                 aria-label="تسجيل الخروج"
               >
@@ -220,16 +220,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               sounds.playTap();
               setActiveModal('STORE');
             }}
-            className="flex items-center gap-2 bg-[#072232]/95 hover:bg-[#0b2d42] border border-[#234e67] rounded-full px-2 py-1 shadow-md active:scale-95 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2 bg-[#072232]/95 hover:bg-[#0b2d42] border border-[#234e67] rounded-full px-2 py-1 shadow-md active:scale-95 transition-all cursor-pointer"
           >
             {/* Gold Coin Icon */}
             <div className="w-7 h-7 rounded-full bg-gradient-to-b from-[#ffd84d] to-[#e08b00] border-2 border-[#fff1a8] shadow-inner flex items-center justify-center">
               <div className="w-4 h-4 rounded-full border border-[#b86e00]/60 bg-[#ffbf1a]" />
             </div>
-            <span className="font-extrabold text-[#ffd524] text-base sm:text-lg tracking-tight tabular-nums px-1">
+            <span className="font-extrabold text-[#ffd524] text-sm sm:text-lg tracking-tight tabular-nums px-0.5 sm:px-1">
               {displayCoins.toLocaleString()}
             </span>
-            <div className="w-6 h-6 rounded-full bg-[#0c3b49] border border-[#2b6f82] flex items-center justify-center text-white">
+            <div className="max-sm:hidden w-6 h-6 rounded-full bg-[#0c3b49] border border-[#2b6f82] flex items-center justify-center text-white">
               <Plus className="w-4 h-4 stroke-[3]" />
             </div>
           </button>
@@ -241,7 +241,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               sounds.playTap();
               setActiveModal('STORE');
             }}
-            className="flex items-center gap-2 bg-[#072232]/95 hover:bg-[#0b2d42] border border-[#234e67] rounded-full px-2 py-1 shadow-md active:scale-95 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2 bg-[#072232]/95 hover:bg-[#0b2d42] border border-[#234e67] rounded-full px-2 py-1 shadow-md active:scale-95 transition-all cursor-pointer"
           >
             {/* Pink Diamond Gem SVG */}
             <svg className="w-7 h-7 shrink-0 drop-shadow" viewBox="0 0 32 32">
@@ -251,10 +251,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <polygon points="3,13 11,13 16,27" fill="#be185d" />
               <polygon points="21,13 29,13 16,27" fill="#9d174d" />
             </svg>
-            <span className="font-extrabold text-white text-base sm:text-lg tracking-tight tabular-nums px-1">
+            <span className="font-extrabold text-white text-sm sm:text-lg tracking-tight tabular-nums px-0.5 sm:px-1">
               {displayGems}
             </span>
-            <div className="w-6 h-6 rounded-full bg-[#0c3b49] border border-[#2b6f82] flex items-center justify-center text-white">
+            <div className="max-sm:hidden w-6 h-6 rounded-full bg-[#0c3b49] border border-[#2b6f82] flex items-center justify-center text-white">
               <Plus className="w-4 h-4 stroke-[3]" />
             </div>
           </button>

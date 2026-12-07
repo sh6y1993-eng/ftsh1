@@ -142,7 +142,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
 
   return (
     <div
-      className="min-h-screen w-full relative overflow-hidden flex flex-col justify-between pb-10 select-none"
+      className="safe-screen min-h-dvh w-full relative overflow-hidden flex flex-col justify-between pb-10 select-none"
       style={{
         background:
           'radial-gradient(circle at 50% 24%, #0c314e 0%, #051829 55%, #020b14 100%)'

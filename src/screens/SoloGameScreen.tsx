@@ -85,6 +85,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
 }) => {
   const [board, setBoard] = useState<GeneratedBoard | null>(null);
   const [foundWords, setFoundWords] = useState<string[]>([]);
+  const [showStageDetails, setShowStageDetails] = useState(false);
   const STAGE_TIME_LIMIT = 120; // 2 minutes per stage (دقيقتين لكل مرحلة)
   const [mistakes, setMistakes] = useState(0);
   const [hintsUsedCount, setHintsUsedCount] = useState(0);
@@ -781,7 +782,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
 
   return (
     <div
-      className="min-h-screen w-full relative overflow-hidden flex flex-col justify-between pb-8 select-none"
+      className="safe-screen min-h-dvh w-full relative overflow-hidden flex flex-col justify-between pb-8 select-none"
       style={{
         background:
           'radial-gradient(circle at 50% 22%, #0b2d48 0%, #051626 52%, #020b14 100%)'
@@ -1030,7 +1031,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
         {/* ROW 2: MAIN CAPSULE NAVIGATION & DYNAMIC PLAYER BAR                 */}
         {/* ------------------------------------------------------------------- */}
         <div
-          className="w-full rounded-full px-3 sm:px-5 py-2 flex items-center justify-between gap-2 flex-wrap"
+          className="max-sm:hidden w-full rounded-full px-3 sm:px-5 py-2 flex items-center justify-between gap-2 flex-wrap"
           style={{
             background: 'linear-gradient(180deg, rgba(10, 35, 56, 0.95) 0%, rgba(5, 19, 32, 0.98) 100%)',
             border: '1.5px solid rgba(56, 189, 248, 0.55)',
@@ -1319,6 +1320,20 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           </div>
         </div>
 
+        {/* Phone only: stars, round challenges and the stage line fold away so the words and the grid fit on screen */}
+        <button
+          type="button"
+          onClick={() => {
+            sounds.playTap();
+            setShowStageDetails(v => !v);
+          }}
+          className="sm:hidden w-full max-w-4xl mx-auto px-3 py-1.5 rounded-xl bg-[#071a2b]/90 border border-cyan-400/30 text-[11px] font-black text-cyan-200 flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.99]"
+          aria-expanded={showStageDetails}
+        >
+          <span>{showStageDetails ? 'إخفاء النجوم والتحديات' : 'عرض النجوم والتحديات'}</span>
+          <span aria-hidden="true">{showStageDetails ? '▴' : '▾'}</span>
+        </button>
+        <div className={`space-y-2.5 ${showStageDetails ? '' : 'max-sm:hidden'}`}>
         {/* ------------------------------------------------------------------- */}
         {/* ROW 3.5: LIVE 3-STAR CRITERIA TRACKER (متابعة قواعد النجوم الثلاث)   */}
         {/* ------------------------------------------------------------------- */}
@@ -1424,10 +1439,12 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           </div>
         )}
 
+        </div>
+
         {/* ------------------------------------------------------------------- */}
         {/* ROW 5: STAGE INSTRUCTION / LIVE COMMENTARY CAPSULE                  */}
         {/* ------------------------------------------------------------------- */}
-        <div className="flex justify-center">
+        <div className={`flex justify-center ${statusBanner ? '' : 'max-sm:hidden'}`}>
           <div
             className="px-6 py-2 rounded-full flex items-center justify-center gap-2.5 text-xs sm:text-sm font-black text-white shadow-lg"
             style={{

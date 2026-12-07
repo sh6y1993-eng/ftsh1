@@ -1039,7 +1039,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     <div className="w-full flex flex-col items-center justify-center select-none relative touch-none">
       {/* Eye-Comfort Display Controls (Global Eye Comfort Warmth + Calm Matte Dark / Warm Paper Light + Numbers Toggle) */}
       <div
-        className="w-full max-w-[min(96vw,540px)] flex flex-wrap items-center justify-between gap-1.5 mb-2 px-1"
+        className="w-full max-w-[min(96vw,540px)] flex flex-wrap items-center justify-between gap-1.5 mb-2 px-1 max-sm:order-last max-sm:mb-0 max-sm:mt-2"
         dir="rtl"
       >
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-300">
