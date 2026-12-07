@@ -569,6 +569,14 @@ async function runSuite() {
         !/onSelectProfile\(profile\)/.test(selectorSrc)
     );
 
+    // Unauthenticated writes: the legacy /api/profiles endpoints must stay removed
+    const serverSrc = fs.readFileSync(path.resolve('server.ts'), 'utf-8');
+    check(
+      '13. No anonymous profile writes',
+      'server.ts exposes no /api/profiles route (unauthenticated write to the production database)',
+      !/app\.(get|post|put|delete|patch)\(\s*['"]\/api\/profiles['"]/.test(serverSrc)
+    );
+
     // Backups & atomic persistence
     // `backups/` is git-ignored, so the one-off pre-remediation snapshot only exists on the original dev machine.
     // It is reported when present but must not fail the check on a clean checkout / CI.

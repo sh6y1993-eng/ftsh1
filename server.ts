@@ -4550,20 +4550,8 @@ app.post('/api/progress/claim-mission', (req, res) => {
   }
 });
 
-app.get('/api/profiles', (req, res) => {
-  res.json({ success: true, profiles: db.localProfiles });
-});
-
-app.post('/api/profiles', (req, res) => {
-  const { id, name, avatar, color } = req.body;
-  if (!id || !name) {
-    return res.status(400).json({ error: 'بيانات الملف غير مكتملة' });
-  }
-
-  db.localProfiles[id] = { id, name, avatar, color: color || '#0ea5e9' };
-  saveDatabase(db);
-  res.json({ success: true, profiles: db.localProfiles });
-});
+// Security: the legacy GET/POST /api/profiles endpoints were removed. Nothing in the app calls them, and POST let
+// any anonymous caller write (and overwrite, e.g. p1/p2) permanent records in the production database.
 
 // ============================================================================
 // SERVER-AUTHORITATIVE SOLO STAGE SESSIONS & HIDDEN SOLUTIONS (TASK 5 & TASK 8)
