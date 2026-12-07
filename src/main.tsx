@@ -9,5 +9,8 @@ import '@fontsource/tajawal/900.css';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { startDeviceClassTracking } from './utils/deviceClass.ts';
+
+startDeviceClassTracking();
 
 createRoot(document.getElementById('root')!).render(<App />);

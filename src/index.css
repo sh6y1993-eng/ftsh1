@@ -16,6 +16,15 @@
   }
 }
 
+/* Adaptive UI scale for phones: every rem-based size (buttons, text, spacing) grows or shrinks with the device,
+   limited by width AND height so short screens (iPhone SE) do not overflow. Tablets / desktop stay at 16px.
+   Reference: 393 x 852 pt (iPhone 15 Pro) = 16px. */
+@media (max-width: 639px) {
+  html {
+    font-size: clamp(13px, min(calc(100vw / 24.5), calc(100dvh / 53)), 17px);
+  }
+}
+
 /* Safe-area support for iPhone 14 / 15 / 16 / 17 Pro Max Dynamic Island & Home Indicator */
 .safe-screen {
   min-height: 100dvh;
