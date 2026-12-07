@@ -108,7 +108,13 @@ export default function App() {
   const [pendingJoinRoomCode, setPendingJoinRoomCode] = useState<string | null>(null);
   const [pendingInviteFriend, setPendingInviteFriend] = useState<FriendProfileSummary | null>(null);
   const [liveRoomInvite, setLiveRoomInvite] = useState<RoomInviteNotification | null>(null);
+  const [friendRequestToast, setFriendRequestToast] = useState<FriendProfileSummary | null>(null);
   const presenceWsRef = useRef<WebSocket | null>(null);
+  useEffect(() => {
+    if (!friendRequestToast) return;
+    const t = setTimeout(() => setFriendRequestToast(null), 7000);
+    return () => clearTimeout(t);
+  }, [friendRequestToast]);
 
   const [oauthError, setOauthError] = useState('');
   const activeProfileRef = useRef<PlayerProfile | null>(null);
@@ -152,6 +158,7 @@ export default function App() {
     setActiveProfile(null);
     setOauthError('');
     setLiveRoomInvite(null);
+    setFriendRequestToast(null);
     setPendingJoinRoomCode(null);
     setPendingInviteFriend(null);
     setOnlineRoom(null);
@@ -513,7 +520,8 @@ export default function App() {
             sounds.playMultiplayerWordScore(2, 0);
             setLiveRoomInvite(msg.payload.invite);
           } else if (msg.type === 'FRIEND_REQUEST_RECEIVED' && msg.payload?.from) {
-            sounds.playTap();
+            sounds.playMultiplayerWordScore(2, 0);
+            setFriendRequestToast(msg.payload.from);
             publishFriendRequestEvent({ kind: 'RECEIVED', from: msg.payload.from });
           } else if (msg.type === 'FRIEND_REQUEST_ACCEPTED' && msg.payload?.by) {
             sounds.playMultiplayerWordScore(2, 0);
@@ -1069,6 +1077,24 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* Global friend-request toast (visible on any screen; the red badge on Home keeps it until it is handled) */}
+      {friendRequestToast && (
+        <div
+          dir="rtl"
+          onClick={() => setFriendRequestToast(null)}
+          className="fixed top-4 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-[70] w-auto sm:w-full sm:max-w-md rounded-3xl p-3.5 bg-[#062338]/95 border-2 border-sky-400 shadow-[0_0_30px_rgba(56,189,248,0.4)] backdrop-blur-md flex items-center gap-3 cursor-pointer animate-in slide-in-from-top duration-200"
+          data-testid="friend-request-toast"
+        >
+          <span className="text-2xl">📨</span>
+          <div className="flex-1 leading-tight">
+            <div className="text-sm font-black text-white">طلب صداقة جديد</div>
+            <div className="text-xs font-bold text-sky-200">
+              {friendRequestToast.displayName} (@{friendRequestToast.username}) • افتح «الأصدقاء» من الرئيسية للقبول
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Real-Time Private Room Invitation Toast */}
       {liveRoomInvite && (

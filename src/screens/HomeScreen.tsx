@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { PlayerProfile, ScreenState, FriendProfileSummary } from '../types/game';
-import { Bell, Plus, X, Sparkles, Flame, Users, UserPlus, LogOut } from 'lucide-react';
+import { Bell, Plus, Flame, Users, UserPlus, LogOut } from 'lucide-react';
 import { DailyChallengesModal } from '../components/DailyChallengesModal';
 import { DailyStreakModal } from '../components/DailyStreakModal';
 import { FriendsModal } from '../components/FriendsModal';
+import { NotificationsModal } from '../components/NotificationsModal';
 import { FitToScreen } from '../components/FitToScreen';
 import { StoreModal } from '../components/StoreModal';
 import { getNameGlowClass } from '../engine/gameCategories';
 import { sounds } from '../utils/audio';
+import { useFriendsBadge } from '../hooks/useFriendsBadge';
 import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
 
 interface HomeScreenProps {
@@ -29,6 +31,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onLogout
 }) => {
   const [activeModal, setActiveModal] = useState<'STORE' | 'MISSIONS' | 'NOTIFICATIONS' | 'STREAK' | 'FRIENDS' | null>(null);
+  const friendsBadge = useFriendsBadge(user?.username);
 
   const displayName = user?.displayName?.split(' ')[0] || 'لاعب';
   const displayLevel = user?.level ?? 1;
@@ -181,10 +184,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 sounds.playTap();
                 setActiveModal('NOTIFICATIONS');
               }}
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#092b3e]/90 hover:bg-[#0d3850] border border-[#22506a] flex items-center justify-center text-white shadow-md active:scale-95 transition-all cursor-pointer"
+              className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#092b3e]/90 hover:bg-[#0d3850] border border-[#22506a] flex items-center justify-center text-white shadow-md active:scale-95 transition-all cursor-pointer"
               title="الإشعارات"
             >
               <Bell className="w-5 h-5 fill-white text-white" />
+              {friendsBadge > 0 && (
+                <span
+                  data-testid="bell-badge"
+                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow animate-pulse"
+                >
+                  {friendsBadge > 9 ? '9+' : friendsBadge}
+                </span>
+              )}
             </button>
 
             <button
@@ -198,7 +209,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <Users className="w-4 h-4 text-sky-400" />
               <span className="text-xs font-black hidden sm:inline">الأصدقاء</span>
-              <span className="w-2 h-2 rounded-full bg-lime-400 animate-pulse" />
+              {friendsBadge > 0 && (
+                <span
+                  data-testid="friends-badge-top"
+                  className="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow animate-pulse"
+                >
+                  {friendsBadge > 9 ? '9+' : friendsBadge}
+                </span>
+              )}
             </button>
 
             {onLogout && (
@@ -454,7 +472,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
               <span className="px-2.5 py-1 rounded-full bg-sky-400 text-slate-950 text-[10px] font-black flex items-center gap-1 shrink-0">
                 <UserPlus className="w-3 h-3" />
-                <span>إدارة الأصدقاء ({user?.friends?.length ?? 2})</span>
+                <span>
+                  {friendsBadge > 0 ? `${friendsBadge} طلب جديد 🔔` : `إدارة الأصدقاء (${user?.friends?.length ?? 0})`}
+                </span>
               </span>
             </button>
           </div>
@@ -716,12 +736,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 sounds.playTap();
                 setActiveModal('FRIENDS');
               }}
-              className="flex flex-col items-center gap-1 text-[#7ea1b7] hover:text-white transition-colors cursor-pointer"
+              className="relative flex flex-col items-center gap-1 text-[#7ea1b7] hover:text-white transition-colors cursor-pointer"
             >
               <svg className="w-6 h-6 fill-current" viewBox="0 0 24 24">
                 <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
               </svg>
               <span className="text-xs font-bold">الأصدقاء</span>
+              {friendsBadge > 0 && (
+                <span
+                  data-testid="friends-badge-tab"
+                  className="absolute -top-1 right-0 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow animate-pulse"
+                >
+                  {friendsBadge > 9 ? '9+' : friendsBadge}
+                </span>
+              )}
             </button>
 
             {/* Right Tab: الإعدادات */}
@@ -786,57 +814,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         }}
       />
 
-      {/* Notifications Modal (الإشعارات) */}
-      {activeModal === 'NOTIFICATIONS' && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#072233] border border-[#2d5b75] rounded-3xl p-6 max-w-sm w-full text-right shadow-2xl animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <span>تنبيهات فتّشها</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 text-xs text-slate-300 mb-5">
-              <div className="p-3 rounded-2xl bg-[#041622] border border-[#25465c]">
-                <span className="font-bold text-lime-400 block mb-0.5">مكافأة الدخول اليومي جاهزة! 🎁</span>
-                <span>استلم عملاتك المجانية من قسم «المهام» وتحدَّ أصدقاءك في الغرف المباشرة.</span>
-              </div>
-              <div className="p-3 rounded-2xl bg-[#041622] border border-[#25465c]">
-                <span className="font-bold text-sky-400 block mb-0.5">تحديث التحليلات والرسوم البيانية 📊</span>
-                <span>اضغط على صورتك الرمزية لاستعراض منحنى سرعتك ودقتك في حل المراحل.</span>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null);
-                  onNavigate('AUTH');
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs"
-              >
-                صفحة تسجيل الدخول
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="flex-1 py-2.5 rounded-xl bg-lime-400 text-slate-950 font-black text-xs"
-              >
-                حسناً
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Notifications Modal (الإشعارات): real friend requests + room invites */}
+      <NotificationsModal
+        isOpen={activeModal === 'NOTIFICATIONS'}
+        onClose={() => setActiveModal(null)}
+        currentUser={user}
+        onJoinRoomCode={code => {
+          setActiveModal(null);
+          if (onJoinFriendRoom) {
+            onJoinFriendRoom(code);
+          } else {
+            onNavigate('ONLINE_JOIN');
+          }
+        }}
+        onOpenFriends={() => setActiveModal('FRIENDS')}
+      />
 
       {/* Friends & Direct Invites Modal */}
       <FriendsModal

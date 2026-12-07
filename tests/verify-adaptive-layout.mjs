@@ -95,6 +95,16 @@ check('Speed mode alerts (sound + haptic) when the turn becomes mine', /wasMyTur
 
 const boardSrc = read('src/components/GameBoard.tsx');
 check('Board letters are large and bold (readable after fit-to-screen scaling)', boardSrc.includes('text-[27px]') && boardSrc.includes('text-[23px]') && boardSrc.includes('text-[19px]') && /leading-none font-black/.test(boardSrc) && boardSrc.includes("'text-white [text-shadow"));
+const homeSrc = read('src/screens/HomeScreen.tsx');
+const appSrc = read('src/App.tsx');
+const badgeSrc = read('src/hooks/useFriendsBadge.ts');
+check('Friends: Home shows a real count badge (requests + room invites), not a constant dot', homeSrc.includes('useFriendsBadge(') && homeSrc.includes('friends-badge-top') && homeSrc.includes('friends-badge-tab') && !homeSrc.includes('w-2 h-2 rounded-full bg-lime-400 animate-pulse'));
+check('Friends: badge refreshes on mount, on app resume and every 30s (not only by socket push)', /BADGE_REFRESH_MS = 30_000/.test(badgeSrc) && badgeSrc.includes('fatteshha:app-resumed') && badgeSrc.includes('/api/friends?username='));
+check('Friends: an incoming request shows a visible toast on any screen', appSrc.includes('friend-request-toast') && appSrc.includes('setFriendRequestToast(msg.payload.from)'));
+
+const notifSrc = read('src/components/NotificationsModal.tsx');
+check('Bell: shows real friend requests + room invites from the server, with accept / decline / join', notifSrc.includes('/api/friends/requests/accept') && notifSrc.includes('/api/friends/requests/decline') && notifSrc.includes('/api/friends/invites/dismiss') && notifSrc.includes('incomingRequests') && notifSrc.includes('pendingInvites'));
+check('Bell: no hard-coded fake notifications left on Home, and the bell has a count badge', !homeSrc.includes('تحديث التحليلات والرسوم البيانية') && !homeSrc.includes('مكافأة الدخول اليومي جاهزة') && homeSrc.includes('NotificationsModal') && homeSrc.includes('bell-badge'));
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
