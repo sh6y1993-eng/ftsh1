@@ -89,6 +89,9 @@ const localSrc = read('src/screens/LocalMultiGameScreen.tsx');
 check('Local multiplayer makes no network calls (works offline)', !/\bfetch\(|apiFetch|WebSocket|XMLHttpRequest/.test(localSrc));
 const indexHtml = read('index.html');
 check('No external fonts/CDN scripts needed to start the app', !/fonts\.googleapis|cdn\.|<script[^>]+src="https?:/.test(indexHtml));
+const onlineSrc = read('src/screens/OnlineGameScreen.tsx');
+check('Speed mode shows an always-visible turn indicator above the board', onlineSrc.includes('data-testid="turn-indicator"') && onlineSrc.indexOf('turn-indicator') < onlineSrc.indexOf('<GameBoard'));
+check('Speed mode alerts (sound + haptic) when the turn becomes mine', /wasMyTurnRef/.test(onlineSrc) && /triggerHapticVictory\(\)/.test(onlineSrc));
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
