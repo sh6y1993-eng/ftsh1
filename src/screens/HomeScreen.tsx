@@ -8,6 +8,7 @@ import { FitToScreen } from '../components/FitToScreen';
 import { StoreModal } from '../components/StoreModal';
 import { getNameGlowClass } from '../engine/gameCategories';
 import { sounds } from '../utils/audio';
+import { useFriendsBadge } from '../hooks/useFriendsBadge';
 import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
 
 interface HomeScreenProps {
@@ -29,6 +30,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onLogout
 }) => {
   const [activeModal, setActiveModal] = useState<'STORE' | 'MISSIONS' | 'NOTIFICATIONS' | 'STREAK' | 'FRIENDS' | null>(null);
+  const friendsBadge = useFriendsBadge(user?.username);
 
   const displayName = user?.displayName?.split(' ')[0] || 'لاعب';
   const displayLevel = user?.level ?? 1;
@@ -198,7 +200,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <Users className="w-4 h-4 text-sky-400" />
               <span className="text-xs font-black hidden sm:inline">الأصدقاء</span>
-              <span className="w-2 h-2 rounded-full bg-lime-400 animate-pulse" />
+              {friendsBadge > 0 && (
+                <span
+                  data-testid="friends-badge-top"
+                  className="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow animate-pulse"
+                >
+                  {friendsBadge > 9 ? '9+' : friendsBadge}
+                </span>
+              )}
             </button>
 
             {onLogout && (
@@ -454,7 +463,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
               <span className="px-2.5 py-1 rounded-full bg-sky-400 text-slate-950 text-[10px] font-black flex items-center gap-1 shrink-0">
                 <UserPlus className="w-3 h-3" />
-                <span>إدارة الأصدقاء ({user?.friends?.length ?? 2})</span>
+                <span>
+                  {friendsBadge > 0 ? `${friendsBadge} طلب جديد 🔔` : `إدارة الأصدقاء (${user?.friends?.length ?? 0})`}
+                </span>
               </span>
             </button>
           </div>
@@ -716,12 +727,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 sounds.playTap();
                 setActiveModal('FRIENDS');
               }}
-              className="flex flex-col items-center gap-1 text-[#7ea1b7] hover:text-white transition-colors cursor-pointer"
+              className="relative flex flex-col items-center gap-1 text-[#7ea1b7] hover:text-white transition-colors cursor-pointer"
             >
               <svg className="w-6 h-6 fill-current" viewBox="0 0 24 24">
                 <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
               </svg>
               <span className="text-xs font-bold">الأصدقاء</span>
+              {friendsBadge > 0 && (
+                <span
+                  data-testid="friends-badge-tab"
+                  className="absolute -top-1 right-0 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow animate-pulse"
+                >
+                  {friendsBadge > 9 ? '9+' : friendsBadge}
+                </span>
+              )}
             </button>
 
             {/* Right Tab: الإعدادات */}
