@@ -93,5 +93,8 @@ const onlineSrc = read('src/screens/OnlineGameScreen.tsx');
 check('Speed mode shows an always-visible turn indicator above the board', onlineSrc.includes('data-testid="turn-indicator"') && onlineSrc.indexOf('turn-indicator') < onlineSrc.indexOf('<GameBoard'));
 check('Speed mode alerts (sound + haptic) when the turn becomes mine', /wasMyTurnRef/.test(onlineSrc) && /triggerHapticVictory\(\)/.test(onlineSrc));
 
+const boardSrc = read('src/components/GameBoard.tsx');
+check('Board letters are large and bold (readable after fit-to-screen scaling)', boardSrc.includes('text-[27px]') && boardSrc.includes('text-[23px]') && boardSrc.includes('text-[19px]') && /leading-none font-black/.test(boardSrc) && boardSrc.includes("'text-white [text-shadow"));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

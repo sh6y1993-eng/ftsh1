@@ -999,11 +999,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
     // Generous proportional tile sizing so letters have clear breathing room on iPhone & Desktop
     if (gridSize <= 8) {
-      base += 'text-xl sm:text-2xl md:text-[26px] w-full aspect-square min-h-[40px] ';
+      base += 'text-[27px] sm:text-3xl md:text-[32px] w-full aspect-square min-h-[40px] ';
     } else if (gridSize <= 10) {
-      base += 'text-[17px] sm:text-xl md:text-2xl w-full aspect-[1/1.04] min-h-[34px] ';
+      base += 'text-[23px] sm:text-2xl md:text-[28px] w-full aspect-[1/1.04] min-h-[34px] ';
     } else {
-      base += 'text-[14px] sm:text-lg md:text-xl w-full aspect-[1/1.05] min-h-[29px] ';
+      base += 'text-[19px] sm:text-xl md:text-2xl w-full aspect-[1/1.05] min-h-[29px] ';
     }
 
     if (isSelected) {
@@ -1016,8 +1016,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       base += paperMode ? 'text-slate-400 opacity-30 scale-95 ' : 'text-slate-500 opacity-30 scale-95 ';
     } else {
       base += paperMode
-        ? 'text-slate-800 hover:brightness-95 '
-        : 'text-[#eef2f7] hover:brightness-105 ';
+        ? 'text-slate-950 hover:brightness-95 '
+        : 'text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.55)] hover:brightness-105 ';
     }
 
     if (isOpponentScanning && !isSelected) {
@@ -1308,7 +1308,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   onClick={() => handleCellClick(rIdx, cIdx)}
                 >
                   <span
-                    className={`pointer-events-none leading-none font-bold ${
+                    className={`pointer-events-none leading-none font-black ${
                       showCellNumbers ? 'pb-2 sm:pb-2.5' : ''
                     }`}
                   >
