@@ -1039,7 +1039,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     <div className="w-full flex flex-col items-center justify-center select-none relative touch-none">
       {/* Eye-Comfort Display Controls (Global Eye Comfort Warmth + Calm Matte Dark / Warm Paper Light + Numbers Toggle) */}
       <div
-        className="w-full max-w-[min(96vw,540px)] flex flex-wrap items-center justify-between gap-1.5 mb-2 px-1 max-sm:order-last max-sm:mb-0 max-sm:mt-2"
+        className="w-full board-max-w flex flex-wrap items-center justify-between gap-1.5 mb-2 px-1 max-sm:order-last max-sm:mb-0 max-sm:mt-2"
         dir="rtl"
       >
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-300">
@@ -1102,7 +1102,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       {/* TV Mode Selection Helper & Live Selected Letters Bar */}
       {tvMode && (
         <div
-          className="w-full max-w-[min(96vw,540px)] mb-2 px-3 py-2 rounded-2xl bg-slate-900/90 border border-amber-400/50 text-xs font-bold text-slate-200 flex flex-wrap items-center justify-between gap-2 shadow-md"
+          className="w-full board-max-w mb-2 px-3 py-2 rounded-2xl bg-slate-900/90 border border-amber-400/50 text-xs font-bold text-slate-200 flex flex-wrap items-center justify-between gap-2 shadow-md"
           dir="rtl"
         >
           <div className="flex items-center gap-2">
@@ -1180,7 +1180,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       <div
         ref={boardRef}
         dir="rtl"
-        className="letter-grid w-full max-w-[min(96vw,540px)] p-2 sm:p-4 rounded-3xl relative overflow-hidden touch-none"
+        className="letter-grid w-full board-max-w p-2 sm:p-4 rounded-3xl relative overflow-hidden touch-none"
         style={{
           display: 'grid',
           gridTemplateColumns: `repeat(${gridSize}, minmax(0, 1fr))`,

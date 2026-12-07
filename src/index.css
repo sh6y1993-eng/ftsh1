@@ -25,6 +25,11 @@
   }
 }
 
+/* Letter board / its controls: 96% of the VISIBLE width (FitToScreen sets --fit-vw = 1vw / scale), capped at 540px */
+.board-max-w {
+  max-width: min(calc(96 * var(--fit-vw, 1vw)), 540px);
+}
+
 /* Safe-area support for iPhone 14 / 15 / 16 / 17 Pro Max Dynamic Island & Home Indicator */
 .safe-screen {
   min-height: 100dvh;

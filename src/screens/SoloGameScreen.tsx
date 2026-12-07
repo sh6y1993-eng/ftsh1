@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { FitToScreen } from '../components/FitToScreen';
 import { Category, LevelInfo, PlayerProfile, ScreenState, HintType } from '../types/game';
 import {
   generateWordSearchGrid,
@@ -859,6 +860,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       {/* ===================================================================== */}
       {/* MAIN CONTENT WRAPPER                                                  */}
       {/* ===================================================================== */}
+      <FitToScreen height="calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem)">
       <div className="relative z-10 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-2.5 space-y-2.5">
         {/* ------------------------------------------------------------------- */}
         {/* ROW 1: TOP ARENA HEADER BAR (Logo + Room Code + Utility Icons)       */}
@@ -1567,6 +1569,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           />
         </div>
       </div>
+      </FitToScreen>
 
       {/* ===================================================================== */}
       {/* 5 HINT TYPES MODAL (أنواع التلميحات الخمسة بعملات فتّشها أو الرصيد)     */}

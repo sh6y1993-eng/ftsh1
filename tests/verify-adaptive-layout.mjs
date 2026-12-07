@@ -2,6 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { classifyViewport } from '../src/utils/deviceClass.ts';
+import { computeFitScale } from '../src/utils/fitScale.ts';
 
 let passed = 0;
 let failed = 0;
@@ -40,6 +41,20 @@ const px = (w, h) => Math.min(17, Math.max(13, Math.min(w / 24.5, h / 53)));
 check('393x852 gives about 16px', Math.abs(px(393, 852) - 16) < 0.2, px(393, 852).toFixed(2));
 check('iPhone SE stays readable (>= 13px) and smaller than the reference', px(375, 667) >= 13 && px(375, 667) < 16, px(375, 667).toFixed(2));
 check('Pro Max is capped at 17px', px(440, 956) <= 17, px(440, 956).toFixed(2));
+
+// ---- Fit-to-screen (no vertical scrolling on phones)
+check('content that already fits keeps scale 1', computeFitScale(760, 700) === 1);
+check('content 25% too tall shrinks to 0.8', Math.abs(computeFitScale(760, 950) - 0.8) < 0.001, String(computeFitScale(760, 950)));
+check('scale never goes below the readable floor (0.68)', computeFitScale(500, 2000) === 0.68);
+check('bad measurements fall back to scale 1', computeFitScale(0, 900) === 1 && computeFitScale(800, 0) === 1);
+
+const read = f => fs.readFileSync(path.resolve(f), 'utf-8');
+check('FitToScreen component exists and exposes --fit-vw', /--fit-vw/.test(read('src/components/FitToScreen.tsx')) && /computeFitScale/.test(read('src/components/FitToScreen.tsx')));
+check('Home screen content is wrapped in FitToScreen', /<FitToScreen>[\s\S]*<\/FitToScreen>/.test(read('src/screens/HomeScreen.tsx')));
+check('Solo game content is wrapped in FitToScreen', /<FitToScreen height=/.test(read('src/screens/SoloGameScreen.tsx')) && /<\/FitToScreen>/.test(read('src/screens/SoloGameScreen.tsx')));
+const board = read('src/components/GameBoard.tsx');
+check('GameBoard width follows the visible width (board-max-w), no raw 96vw left', board.includes('board-max-w') && !board.includes('96vw'));
+check('index.css defines board-max-w with --fit-vw', /\.board-max-w\s*\{[^}]*--fit-vw/.test(css));
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

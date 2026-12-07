@@ -4,6 +4,7 @@ import { Bell, Plus, X, Sparkles, Flame, Users, UserPlus, LogOut } from 'lucide-
 import { DailyChallengesModal } from '../components/DailyChallengesModal';
 import { DailyStreakModal } from '../components/DailyStreakModal';
 import { FriendsModal } from '../components/FriendsModal';
+import { FitToScreen } from '../components/FitToScreen';
 import { StoreModal } from '../components/StoreModal';
 import { getNameGlowClass } from '../engine/gameCategories';
 import { sounds } from '../utils/audio';
@@ -167,6 +168,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <div className="fixed inset-0 bg-gradient-to-b from-[#031d2e]/85 via-[#021420]/95 to-[#010d15] pointer-events-none" />
 
       {/* Main Responsive Game Hub Container adapting to phone models, tablets, laptops & TVs */}
+      <FitToScreen>
       <div className="relative z-10 w-full flex-1 flex flex-col justify-between bg-gradient-to-b from-[#031d2d]/90 via-[#031826]/95 to-[#02121d]">
         
         {/* 1. Top Status Bar (Gems on Right, Coins in Center, Bell & Friends on Left) */}
@@ -739,6 +741,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </nav>
       </div>
+      </FitToScreen>
 
       {/* Comprehensive Fatteshha Store Modal (المتجر الشامل) */}
       <StoreModal
