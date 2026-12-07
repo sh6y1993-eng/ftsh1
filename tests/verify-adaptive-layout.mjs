@@ -78,6 +78,8 @@ for (const f of ['SoloGameScreen', 'OnlineGameScreen', 'LocalMultiGameScreen', '
 }
 const soloSrc = read('src/screens/SoloGameScreen.tsx');
 check('Solo game shows the stage, not a fake "room code"', !soloSrc.includes('رمز الغرفة') && !soloSrc.includes('stageRoomCode') && soloSrc.includes('>المرحلة<'));
+const splash = read('src/screens/SplashScreen.tsx');
+check('Splash shows the whole trimmed artwork (contain, no zoom/crop, no framed asset)', splash.includes('fatteshha_splash_art.png') && !splash.includes('fatteshha_subtitle_corrected') && !/object-cover/.test(splash.slice(splash.indexOf('<img'), splash.indexOf('/>', splash.indexOf('<img')))) && fs.existsSync(path.resolve('public/assets/aistudio/fatteshha_splash_art.png')));
 const fit = read('src/components/FitToScreen.tsx');
 check('FitToScreen is direction-independent (absolute + top-left origin, no margin-left hack)', /position: 'absolute'/.test(fit) && /transformOrigin: 'top left'/.test(fit) && !/marginLeft/.test(fit));
 check('FitToScreen falls back to scrolling instead of cutting content (needsScroll)', /needsScroll/.test(fit) && /overflowY: needsScroll/.test(fit));

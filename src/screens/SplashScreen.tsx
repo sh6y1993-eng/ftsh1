@@ -10,7 +10,8 @@ interface SplashScreenProps {
   tvMode: boolean;
 }
 
-const SPLASH_IMAGE_URL = '/assets/aistudio/fatteshha_subtitle_corrected_0e680fbf.png';
+// Artwork trimmed of its baked-in white frame and fake loading bar; fades into the navy background at the bottom
+const SPLASH_IMAGE_URL = '/assets/aistudio/fatteshha_splash_art.png';
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfile }) => {
   const [progress, setProgress] = useState(14);
@@ -160,7 +161,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
     >
       {/* Full-bleed atmospheric skyline backdrop on wide screens (Laptop / TV / iPad) */}
       <div
-        className="absolute inset-0 bg-cover bg-center scale-105 blur-xl opacity-65 pointer-events-none"
+        className="absolute inset-0 bg-cover bg-center scale-105 blur-xl opacity-40 pointer-events-none"
         style={{
           backgroundImage: `url('${SPLASH_IMAGE_URL}')`
         }}
@@ -169,12 +170,15 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onStart, activeProfi
 
       {/* Adaptive Artwork Container */}
       <div className="relative w-full h-full flex flex-col justify-between overflow-hidden">
-        <img
-          src={SPLASH_IMAGE_URL}
-          alt="فتّشها - لعبة البحث عن الكلمات"
-          referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover md:object-contain object-top pointer-events-none"
-        />
+        {/* The whole artwork is always shown (contain, never cropped / zoomed) above the loading controls */}
+        <div className="absolute inset-x-0 top-0 bottom-[8.5rem] sm:bottom-[9.5rem] flex items-start justify-center pointer-events-none">
+          <img
+            src={SPLASH_IMAGE_URL}
+            alt="فتّشها - لعبة البحث عن الكلمات"
+            referrerPolicy="no-referrer"
+            className="max-w-full max-h-full w-auto h-auto object-contain"
+          />
+        </div>
 
         {/* Seamless water-reflection gradient masking static lower bar zone */}
         <div
