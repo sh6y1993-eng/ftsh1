@@ -64,6 +64,7 @@ import {
   mergePlayerProfiles
 } from '../services/supabaseClient';
 import { resolveWebSocketUrl } from '../utils/iosNative';
+import { FitToScreen } from '../components/FitToScreen';
 
 interface OnlineLobbyScreenProps {
   user: PlayerProfile | null;
@@ -1683,7 +1684,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
     return (
       <div
-        className="safe-screen min-h-dvh w-full flex flex-col items-center justify-start sm:justify-center p-3 sm:p-6 relative overflow-y-auto overflow-x-hidden select-none"
+        className="safe-screen min-h-dvh w-full flex flex-col items-center justify-start sm:justify-center relative overflow-x-hidden select-none"
         style={{
           background: 'radial-gradient(circle at 50% 18%, #092c44 0%, #041522 55%, #020b13 100%)'
         }}
@@ -1692,7 +1693,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         {/* ===================================================================== */}
         {/* TOP FLOATING BAR: ROOM PRIVACY PILL | BRAND & SKYLINE | SHARE PILL    */}
         {/* ===================================================================== */}
-        <div className="w-full max-w-xl z-20 mb-3 sm:mb-4">
+        <FitToScreen>
+      <div className="w-full flex-1 flex flex-col items-center justify-start sm:justify-center p-3 sm:p-6 relative">
+      <div className="w-full max-w-xl z-20 mb-3 sm:mb-4">
           <div className="flex items-center justify-between gap-2 px-1">
             {/* Left Pill: Private Room + Game Mode indicator */}
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -2079,6 +2082,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             )}
           </div>
         </div>
+      </div>
+      </FitToScreen>
+
 
         {/* Friends Modal inside Waiting Room */}
         <FriendsModal
@@ -2157,7 +2163,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
     return (
       <div
-        className="safe-screen min-h-dvh w-full relative overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center bg-[#020f1b] sm:p-6 select-none"
+        className="safe-screen min-h-dvh w-full relative overflow-x-hidden flex flex-col items-center justify-center bg-[#020f1b] select-none"
         dir="rtl"
       >
         {/* Ambient blurred skyline backdrop for wider desktop/tablet screens */}
@@ -2172,7 +2178,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         />
 
         {/* Reference Screen Surface */}
-        <div className="relative z-10 w-full max-w-[440px] sm:max-w-[460px] min-h-dvh sm:min-h-[690px] sm:rounded-[34px] overflow-hidden flex flex-col justify-between px-6 pt-5 pb-8 sm:border sm:border-sky-300/20 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] bg-[#031320]">
+        <FitToScreen>
+      <div className="w-full flex-1 flex flex-col items-center justify-center sm:p-6 relative">
+      <div className="relative z-10 w-full max-w-[440px] sm:max-w-[460px] flex-1 sm:min-h-[690px] sm:rounded-[34px] overflow-hidden flex flex-col justify-between px-6 pt-5 pb-8 sm:border sm:border-sky-300/20 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] bg-[#031320]">
           {/* Exact Provided Background Artwork (slightly overscanned to crop 2px rounded corner artifact cleanly) */}
           <img
             src="/assets/aistudio/00_clean_background_9f043cbc.png"
@@ -2454,6 +2462,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           </div>
         </div>
       </div>
+      </FitToScreen>
+
+      </div>
     );
   }
 
@@ -2462,7 +2473,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   // ============================================================================
   return (
     <div
-      className="safe-screen min-h-dvh w-full relative overflow-y-auto overflow-x-hidden flex flex-col justify-between select-none"
+      className="safe-screen min-h-dvh w-full relative overflow-x-hidden flex flex-col justify-between select-none"
       style={{
         background: 'radial-gradient(circle at 50% 15%, #092c44 0%, #041522 55%, #020b13 100%)'
       }}
@@ -2471,6 +2482,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       {/* ===================================================================== */}
       {/* TOP SKYLINE & KUWAIT FLAG BACKDROP                                    */}
       {/* ===================================================================== */}
+      <FitToScreen>
+      <div className="w-full flex-1 flex flex-col justify-between relative">
       <div className="pointer-events-none absolute top-0 inset-x-0 h-56 z-0 overflow-hidden">
         <svg viewBox="0 0 500 220" className="w-full h-full object-cover" preserveAspectRatio="none">
           <defs>
@@ -3531,6 +3544,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           </g>
         </svg>
       </div>
+      </div>
+      </FitToScreen>
+
 
       {/* ===================================================================== */}
       {/* QR SCANNER & LIVE AVAILABLE ROOMS MODAL                               */}

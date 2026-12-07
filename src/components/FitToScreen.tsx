@@ -36,18 +36,15 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
     const outer = outerRef.current;
     const inner = innerRef.current;
     if (!outer || !inner) return;
-    if (window.innerWidth >= maxViewportWidth) {
-      setScale(prev => (prev === 1 ? prev : 1));
-      return;
-    }
     // Natural height = height the content needs when nothing stretches it
     const previousMin = inner.style.minHeight;
     inner.style.minHeight = '0px';
     const natural = inner.offsetHeight;
     inner.style.minHeight = previousMin;
-    const next = computeFitScale(outer.clientHeight, natural, minScale);
+    // Wide viewports (tablet landscape / desktop) are never shrunk: they scroll like a normal page
+    const next = window.innerWidth >= maxViewportWidth ? 1 : computeFitScale(outer.clientHeight, natural, minScale);
     setScale(prev => (Math.abs(prev - next) < 0.01 ? prev : next));
-    // Even at the smallest allowed scale the page is too tall: let it scroll rather than cut content off
+    // Whatever still does not fit (at the smallest allowed scale, or on wide screens) scrolls instead of being cut off
     setNeedsScroll(natural * next > outer.clientHeight + 2);
   }, [maxViewportWidth, minScale]);
 

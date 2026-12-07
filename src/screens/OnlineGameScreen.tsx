@@ -35,6 +35,7 @@ import {
   syncProfileWithSupabase
 } from '../services/supabaseClient';
 import { resolveWebSocketUrl } from '../utils/iosNative';
+import { FitToScreen } from '../components/FitToScreen';
 
 const BATTLE_CARD_COOLDOWN_SECONDS = 120;
 
@@ -2687,7 +2688,9 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
   );
 
   return (
-    <div className="safe-screen min-h-dvh w-full max-w-5xl mx-auto p-2.5 sm:p-5 space-y-3 overflow-y-auto" dir="rtl">
+    <div className="safe-screen min-h-dvh w-full max-w-5xl mx-auto" dir="rtl">
+      <FitToScreen>
+      <div className="p-2.5 sm:p-5 space-y-3">
       {/* Top Multiplayer Word Race HUD */}
       <div
         className="rounded-3xl p-3.5 sm:p-4 shadow-2xl border border-sky-500/30 relative overflow-hidden"
@@ -3116,6 +3119,9 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
           </button>
         ))}
       </div>
+
+      </div>
+      </FitToScreen>
 
       <StoreModal
         isOpen={showStoreModal}

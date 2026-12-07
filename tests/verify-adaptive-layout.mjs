@@ -56,5 +56,28 @@ const board = read('src/components/GameBoard.tsx');
 check('GameBoard width follows the visible width (board-max-w), no raw 96vw left', board.includes('board-max-w') && !board.includes('96vw'));
 check('index.css defines board-max-w with --fit-vw', /\.board-max-w\s*\{[^}]*--fit-vw/.test(css));
 
+// ---- Phase 3: every gameplay / lobby screen fits the screen
+for (const f of ['SoloGameScreen', 'OnlineGameScreen', 'LocalMultiGameScreen', 'DailyChallengeScreen', 'OnlineLobbyScreen', 'HomeScreen']) {
+  check(`${f} uses FitToScreen`, /<FitToScreen/.test(read(`src/screens/${f}.tsx`)) && /<\/FitToScreen>/.test(read(`src/screens/${f}.tsx`)));
+}
+check('OnlineLobbyScreen wraps its 3 views (waiting room, entry, create/join)', (read('src/screens/OnlineLobbyScreen.tsx').match(/<FitToScreen>/g) || []).length === 3);
+// position:fixed elements break inside a scaled (transformed) parent: no modal/overlay may live inside a FitToScreen
+for (const f of ['SoloGameScreen', 'OnlineGameScreen', 'LocalMultiGameScreen', 'DailyChallengeScreen', 'OnlineLobbyScreen', 'HomeScreen']) {
+  const src = read(`src/screens/${f}.tsx`);
+  let ok = true;
+  let from = 0;
+  while (true) {
+    const a = src.indexOf('<FitToScreen', from);
+    if (a < 0) break;
+    const b = src.indexOf('</FitToScreen>', a);
+    const seg = src.slice(a, b);
+    if (/\bfixed\b|<\w*Modal\b|<\w*Dialog\b/.test(seg)) ok = false;
+    from = b + 1;
+  }
+  check(`${f}: no fixed overlay / modal inside FitToScreen`, ok);
+}
+const fit = read('src/components/FitToScreen.tsx');
+check('FitToScreen falls back to scrolling instead of cutting content (needsScroll)', /needsScroll/.test(fit) && /overflowY: needsScroll/.test(fit));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

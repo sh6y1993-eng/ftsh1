@@ -9,6 +9,7 @@ import { TVRemoteHint } from '../components/TVRemoteHint';
 import { ResultsModal } from './ResultsModal';
 import { Users, Play, RotateCcw, ArrowRight, Crown, Volume2, VolumeX, Zap } from 'lucide-react';
 import { sounds } from '../utils/audio';
+import { FitToScreen } from '../components/FitToScreen';
 
 interface LocalMultiGameScreenProps {
   onNavigate: (screen: ScreenState) => void;
@@ -313,7 +314,9 @@ export const LocalMultiGameScreen: React.FC<LocalMultiGameScreenProps> = ({
   const leadingPlayer = sortedPlayers[0];
 
   return (
-    <div className="max-w-4xl mx-auto p-3 sm:p-5 space-y-4">
+    <div className="safe-screen w-full">
+    <FitToScreen>
+    <div className="max-w-4xl w-full mx-auto p-3 sm:p-5 space-y-4">
       {/* Header HUD with Live Scoreboard */}
       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 shadow-xl">
         <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-800">
@@ -451,6 +454,9 @@ export const LocalMultiGameScreen: React.FC<LocalMultiGameScreenProps> = ({
           tvMode={tvMode}
         />
       </div>
+
+    </div>
+    </FitToScreen>
 
       {/* Winner Overlay Modal using Kuwait Neon Victory Screen */}
       {gameOver && (

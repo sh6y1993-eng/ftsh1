@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { sounds } from '../utils/audio';
 import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
+import { FitToScreen } from '../components/FitToScreen';
 
 interface DailyChallengeScreenProps {
   user: PlayerProfile | null;
@@ -364,12 +365,13 @@ export const DailyChallengeScreen: React.FC<DailyChallengeScreenProps> = ({
   return (
     <div
       dir="rtl"
-      className="safe-screen min-h-dvh w-full bg-[#031521] text-white flex flex-col justify-between p-3 sm:p-6 overflow-y-auto select-none"
+      className="safe-screen min-h-dvh w-full bg-[#031521] text-white flex flex-col justify-between select-none"
       style={{
         background: 'radial-gradient(circle at 50% 15%, #0c3554 0%, #041624 55%, #020b12 100%)'
       }}
     >
-      <div className="max-w-5xl w-full mx-auto space-y-4">
+      <FitToScreen>
+      <div className="max-w-5xl w-full mx-auto space-y-4 p-3 sm:p-6">
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-3 flex-wrap bg-[#062235]/90 border border-cyan-500/40 rounded-3xl px-4 py-3 shadow-xl">
           <div className="flex items-center gap-3">
@@ -894,6 +896,7 @@ export const DailyChallengeScreen: React.FC<DailyChallengeScreenProps> = ({
           </div>
         )}
       </div>
+      </FitToScreen>
 
       {/* 5 Hints Modal for Daily Challenge */}
       {showHintsModal && (
