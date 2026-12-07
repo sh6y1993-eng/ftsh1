@@ -2639,30 +2639,39 @@ function findResettableUserByEmail(emailLower: string): UserRecord | null {
 }
 
 async function sendPasswordResetEmail(to: string, username: string, code: string): Promise<'SENT' | 'NOT_CONFIGURED' | 'FAILED'> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.PASSWORD_RESET_FROM_EMAIL;
-  if (!apiKey || !from) {
+  const brevoKey = process.env.BREVO_API_KEY;
+  const resendKey = process.env.RESEND_API_KEY;
+  const from = (process.env.PASSWORD_RESET_FROM_EMAIL || '').trim();
+  if ((!brevoKey && !resendKey) || !from) {
     if (process.env.NODE_ENV !== 'production') {
       console.log(`[password-reset] e-mail not configured; dev code for ${to}: ${code}`);
     }
     return 'NOT_CONFIGURED';
   }
+  const subject = 'رمز استرجاع كلمة المرور - فتّشها';
+  const html =
+    `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.8">` +
+    `<p>مرحباً،</p>` +
+    `<p>رمز استرجاع كلمة المرور لحسابك <b>${username.replace(/[<>&"]/g, '')}</b> في لعبة فتّشها:</p>` +
+    `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;direction:ltr">${code}</p>` +
+    `<p>الرمز صالح لمدة 15 دقيقة. إذا لم تطلب ذلك فتجاهل هذه الرسالة، حسابك بأمان.</p>` +
+    `</div>`;
   try {
+    if (brevoKey) {
+      // Brevo: only needs one verified sender e-mail address (no domain required)
+      const m = from.match(/^(.*)<([^>]+)>\s*$/);
+      const sender = m ? { name: m[1].trim() || 'فتّشها', email: m[2].trim() } : { name: 'فتّشها', email: from };
+      const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': brevoKey, 'Content-Type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sender, to: [{ email: to }], subject, htmlContent: html })
+      });
+      return r.ok ? 'SENT' : 'FAILED';
+    }
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from,
-        to: [to],
-        subject: 'رمز استرجاع كلمة المرور - فتّشها',
-        html:
-          `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.8">` +
-          `<p>مرحباً،</p>` +
-          `<p>رمز استرجاع كلمة المرور لحسابك <b>${username.replace(/[<>&"]/g, '')}</b> في لعبة فتّشها:</p>` +
-          `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;direction:ltr">${code}</p>` +
-          `<p>الرمز صالح لمدة 15 دقيقة. إذا لم تطلب ذلك فتجاهل هذه الرسالة، حسابك بأمان.</p>` +
-          `</div>`
-      })
+      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to: [to], subject, html })
     });
     return r.ok ? 'SENT' : 'FAILED';
   } catch {

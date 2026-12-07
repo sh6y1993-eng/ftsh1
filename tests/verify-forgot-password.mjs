@@ -15,9 +15,9 @@ const db={users:{
  bob:{id:'u2',username:'bob',email:'bob@mail.com',passwordHash:'oldb',credentialReviewRequired:true,createdAt:'2025-01-01'}}};
 const sent=[];
 const env={...process.env,NODE_ENV:'development'};
-const fetchStub=async()=>({ok:true});
+let fetchImpl=async()=>({ok:true});const fetchStub=null;const ctxSetFetch=f=>{fetchImpl=async(...a)=>f(...a)};
 const logs=[];
-const ctx={app,db,prodDb:{},crypto,process:{env},console:{log:(m)=>logs.push(m)},fetch:fetchStub,
+const ctx={app,db,prodDb:{},crypto,process:{env},console:{log:(m)=>logs.push(m)},fetch:(...a)=>fetchImpl(...a),
  isLockedAccountUsername:()=>false,isTestDbRequest:()=>true,hydrateSingleProductionUserFromSupabase:async()=>null,
  hashPasswordScrypt:p=>'scrypt:'+p,ensureUserFields:()=>{},saveDatabase:()=>{},syncProductionUserToSupabase:async()=>{},Buffer,Map,Date};
 new Function(...Object.keys(ctx),js)(...Object.values(ctx));
@@ -51,6 +51,11 @@ const ok=(n,c)=>{console.log((c?'PASS':'FAIL')+' '+n);if(!c)process.exitCode=1};
  // production without email config => honest 503, no code kept
  env.NODE_ENV='production';db.users.erin={id:'u5',username:'erin',email:'erin@mail.com',passwordHash:'olde',createdAt:'2025-04-01'};
  r=await call('/api/auth/forgot-password',{email:'erin@mail.com'},'5.5.5.5');ok('production + e-mail not configured => 503',r.status===503);
+ // Brevo configured: request goes to Brevo from the verified sender, the code is never in the API response
+ env.BREVO_API_KEY='k';env.PASSWORD_RESET_FROM_EMAIL='فتّشها <me@gmail.com>';
+ let sentTo=null;ctxSetFetch((u,o)=>{sentTo={u,b:JSON.parse(o.body)};return {ok:true}});
+ r=await call('/api/auth/forgot-password',{email:'erin@mail.com'},'6.6.6.6');
+ ok('Brevo: sends from the verified address; code only inside the e-mail',r.status===200&&sentTo&&sentTo.u.includes('brevo')&&sentTo.b.sender.email==='me@gmail.com'&&/\d{6}/.test(sentTo.b.htmlContent)&&!JSON.stringify(r.body).match(/\d{6}/));
 })().then(() => {
   const auth = fs.readFileSync('src/screens/AuthScreen.tsx', 'utf8');
   const client = fs.readFileSync('src/services/supabaseClient.ts', 'utf8');
