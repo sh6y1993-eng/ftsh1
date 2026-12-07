@@ -12,7 +12,9 @@ import {
   signInWithAppleOAuth,
   loginWithUsernameAndPassword,
   registerNewAccountWithEmail,
-  recoverAccountWithCode
+  recoverAccountWithCode,
+  requestPasswordResetCode,
+  resetPasswordWithEmailCode
 } from '../services/supabaseClient';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
@@ -77,6 +79,88 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setRecoveryBusy(false);
     }
   };
+
+  // Forgot password by e-mail (code sent to the address saved on the account)
+  const [forgotStep, setForgotStep] = useState<null | 'EMAIL' | 'CODE'>(null);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotCode, setForgotCode] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotInfo, setForgotInfo] = useState('');
+
+  const openForgot = () => {
+    sounds.playTap();
+    setForgotError('');
+    setForgotInfo('');
+    setForgotCode('');
+    setForgotNewPassword('');
+    setForgotEmail(username.includes('@') ? username.trim() : forgotEmail);
+    setForgotStep('EMAIL');
+  };
+
+  const closeForgot = () => {
+    setForgotStep(null);
+    setForgotError('');
+    setForgotInfo('');
+  };
+
+  const handleSendResetCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    sounds.playTap();
+    setForgotError('');
+    const mail = forgotEmail.trim();
+    if (!mail || !mail.includes('@')) {
+      setForgotError('أدخل البريد الإلكتروني المسجّل في حسابك');
+      return;
+    }
+    setForgotBusy(true);
+    const r = await requestPasswordResetCode(mail);
+    setForgotBusy(false);
+    if (!r.ok) {
+      sounds.playError();
+      setForgotError(r.error || 'تعذر إرسال الرمز');
+      return;
+    }
+    setForgotInfo('إذا كان البريد مسجلاً لدينا فقد أرسلنا إليه رمزاً من 6 أرقام. تفقد صندوق الوارد والرسائل غير المرغوبة (Spam).');
+    setForgotStep('CODE');
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    sounds.playTap();
+    setForgotError('');
+    if (!/^\d{6}$/.test(forgotCode.trim())) {
+      setForgotError('أدخل الرمز المكوّن من 6 أرقام');
+      return;
+    }
+    if (forgotNewPassword.length < 6) {
+      setForgotError('كلمة المرور الجديدة لا تقل عن 6 خانات');
+      return;
+    }
+    setForgotBusy(true);
+    const r = await resetPasswordWithEmailCode({
+      email: forgotEmail,
+      code: forgotCode,
+      newPassword: forgotNewPassword
+    });
+    setForgotBusy(false);
+    if (!r.ok) {
+      sounds.playError();
+      setForgotError(r.error || 'تعذر تغيير كلمة المرور');
+      return;
+    }
+    sounds.playVictory();
+    setUsername(r.username || forgotEmail.trim());
+    setPassword('');
+    setForgotStep(null);
+    setForgotNewPassword('');
+    setForgotCode('');
+    setModalError('');
+    setForgotInfo('');
+    setResetDoneNotice(true);
+  };
+  const [resetDoneNotice, setResetDoneNotice] = useState(false);
 
   const [legalModal, setLegalModal] = useState<'TERMS' | 'PRIVACY' | null>(null);
 
@@ -244,6 +328,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setRegisterStepWithEmail(false);
     setRecoveryRequired(false);
     setRecoveryError('');
+    setForgotStep(null);
+    setResetDoneNotice(false);
     setShowCredentialsModal(true);
   };
 
@@ -571,7 +657,113 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleCredentialsSubmit} className="space-y-3">
+            {resetDoneNotice && !forgotStep && (
+              <div className="mb-4 p-3 rounded-2xl bg-emerald-500/15 border-2 border-emerald-400/60 text-emerald-100 text-xs font-bold leading-relaxed" data-testid="reset-done-notice">
+                ✅ تم تغيير كلمة المرور. سجّل الدخول الآن بكلمتك الجديدة.
+              </div>
+            )}
+
+            {forgotStep && (
+              <div className="space-y-3" data-testid="forgot-password-panel">
+                <div className="text-xs font-black text-[#a3e635]">نسيت كلمة المرور؟</div>
+                {forgotInfo && (
+                  <div className="p-3 rounded-xl bg-sky-500/15 border border-sky-400/50 text-sky-100 text-[11px] font-bold leading-relaxed">
+                    {forgotInfo}
+                  </div>
+                )}
+                {forgotError && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs font-bold leading-relaxed">
+                    {forgotError}
+                  </div>
+                )}
+                {forgotStep === 'EMAIL' ? (
+                  <form onSubmit={handleSendResetCode} className="space-y-3">
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      أدخل البريد الإلكتروني الذي سجّلت به حسابك، وسنرسل لك رمزاً من 6 أرقام.
+                    </p>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-lime-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="email"
+                        required
+                        autoFocus
+                        value={forgotEmail}
+                        onChange={e => setForgotEmail(e.target.value)}
+                        placeholder="البريد الإلكتروني (name@gmail.com)"
+                        dir="ltr"
+                        className="w-full pr-10 pl-3.5 py-3 rounded-xl bg-[#03131d] border-2 border-[#a3e635] text-white placeholder-slate-500 text-xs text-left focus:outline-none"
+                        data-testid="forgot-email-input"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={forgotBusy}
+                      className="w-full py-3 rounded-xl bg-[#a3e635] hover:bg-lime-300 text-slate-950 font-black text-xs sm:text-sm cursor-pointer disabled:opacity-60"
+                      data-testid="forgot-send-code"
+                    >
+                      {forgotBusy ? 'جارٍ الإرسال...' : 'إرسال الرمز'}
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleResetPassword} className="space-y-3">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      dir="ltr"
+                      value={forgotCode}
+                      onChange={e => setForgotCode(e.target.value.replace(/\D/g, ''))}
+                      placeholder="الرمز (6 أرقام)"
+                      className="w-full px-3.5 py-3 rounded-xl bg-[#03131d] border-2 border-[#a3e635] text-white placeholder-slate-500 text-sm tracking-[0.4em] text-center focus:outline-none"
+                      data-testid="forgot-code-input"
+                    />
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="password"
+                        value={forgotNewPassword}
+                        onChange={e => setForgotNewPassword(e.target.value)}
+                        placeholder="كلمة المرور الجديدة (6 خانات على الأقل)"
+                        autoComplete="new-password"
+                        className="w-full pr-10 pl-3.5 py-3 rounded-xl bg-[#03131d] border border-[#25465c] text-white placeholder-slate-500 text-xs focus:outline-none focus:border-[#a3e635]"
+                        data-testid="forgot-new-password-input"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={forgotBusy}
+                      className="w-full py-3 rounded-xl bg-[#a3e635] hover:bg-lime-300 text-slate-950 font-black text-xs sm:text-sm cursor-pointer disabled:opacity-60"
+                      data-testid="forgot-reset-submit"
+                    >
+                      {forgotBusy ? 'جارٍ الحفظ...' : 'تغيير كلمة المرور'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotCode('');
+                        setForgotError('');
+                        setForgotInfo('');
+                        setForgotStep('EMAIL');
+                      }}
+                      className="w-full text-[11px] font-bold text-slate-400 hover:text-white underline cursor-pointer"
+                    >
+                      لم يصلني الرمز؟ أرسل مرة أخرى
+                    </button>
+                  </form>
+                )}
+                <button
+                  type="button"
+                  onClick={closeForgot}
+                  className="w-full text-xs font-bold text-slate-300 hover:text-white cursor-pointer"
+                  data-testid="forgot-back"
+                >
+                  ← رجوع لتسجيل الدخول
+                </button>
+              </div>
+            )}
+
+            <form hidden={forgotStep !== null} onSubmit={handleCredentialsSubmit} className="space-y-3">
               {/* Username Input */}
               <div className="relative">
                 <User className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -603,6 +795,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="w-full pr-10 pl-3.5 py-3 rounded-xl bg-[#03131d] border border-[#25465c] text-white placeholder-slate-500 text-xs focus:outline-none focus:border-[#a3e635] transition-colors"
                 />
               </div>
+
+              {!registerStepWithEmail && (
+                <button
+                  type="button"
+                  onClick={openForgot}
+                  className="block text-[11px] font-bold text-[#a3e635] hover:text-lime-300 underline cursor-pointer"
+                  data-testid="forgot-password-link"
+                >
+                  نسيت كلمة المرور؟
+                </button>
+              )}
 
               {/* Email Input (Appears immediately when user clicks "اضغط هنا" to register a new account) */}
               {registerStepWithEmail && (
