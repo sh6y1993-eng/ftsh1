@@ -1212,6 +1212,9 @@ const ONLINE_PLAYER_COLORS = ['#0ea5e9', '#ec4899', '#10b981', '#f59e0b'] as con
 interface ActiveRoom {
   /** Created by the "ابحث عن لاعب" button: waits briefly for a real player, then a labelled bot joins */
   isQuickMatch?: boolean;
+  /** A second human was found for a quick-match room; the waiting player must confirm (or it auto-starts) */
+  quickMatchPending?: boolean;
+  quickMatchFoundName?: string;
   code: string;
   roomName: string;
   hostId: string;
@@ -7633,6 +7636,34 @@ function claimWordInRoom(
 
 const QUICK_MATCH_BOT_DELAY_MS = 10_000;
 
+/** Start a quick-match room now (both humans confirmed, or the confirmation timed out). */
+function startQuickMatchRoom(room: ActiveRoom) {
+  room.quickMatchPending = false;
+  assignAuthoritativeBoardToRoom(room);
+  room.state = 'PLAYING';
+  room.startedAt = Date.now();
+  room.roundNumber = 1;
+  startSpeedModeForRoom(room);
+  const sanitized = sanitizeRoomForClient(room);
+  broadcastToRoom(room.code, { type: 'ROOM_UPDATED', payload: { room: sanitized } });
+  broadcastToRoom(room.code, { type: 'GAME_STARTED', payload: { room: sanitized } });
+  broadcastPublicRooms();
+}
+
+/** If the waiting player does not answer "تبي تلعب؟" within the delay, the game starts anyway so nobody is stuck. */
+function scheduleQuickMatchAutoStart(code: string) {
+  setTimeout(() => {
+    const room = activeRooms[code];
+    if (!room || !room.quickMatchPending || room.state !== 'WAITING') return;
+    const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+    if (humans.length < 2) {
+      room.quickMatchPending = false;
+      return;
+    }
+    startQuickMatchRoom(room);
+  }, QUICK_MATCH_BOT_DELAY_MS);
+}
+
 /** After the wait, a quick-match room that is still alone gets a clearly labelled robot rival and starts. */
 function scheduleQuickMatchBot(code: string) {
   setTimeout(() => {
@@ -8768,7 +8799,20 @@ wss.on('connection', (ws, req) => {
             roomSockets[code].set(player.id, ws);
 
             const roomCapacity = normalizeMaxPlayers(matchedRoom.maxPlayers);
-            if (Object.keys(matchedRoom.players).length >= roomCapacity) {
+            if (Object.keys(matchedRoom.players).length >= roomCapacity && matchedRoom.isQuickMatch) {
+              // Found a player for someone who is waiting: ask the waiting player "تبي تلعب؟" before starting
+              matchedRoom.quickMatchPending = true;
+              matchedRoom.quickMatchFoundName = finalDisplayName;
+              ws.send(JSON.stringify({
+                type: 'ROOM_CREATED',
+                payload: { room: sanitizeRoomForClient(matchedRoom, player.id), isQuickMatchWaiting: true }
+              }));
+              broadcastToRoom(code, {
+                type: 'ROOM_UPDATED',
+                payload: { room: sanitizeRoomForClient(matchedRoom) }
+              });
+              scheduleQuickMatchAutoStart(code);
+            } else if (Object.keys(matchedRoom.players).length >= roomCapacity) {
               assignAuthoritativeBoardToRoom(matchedRoom);
               matchedRoom.state = 'PLAYING';
               matchedRoom.startedAt = Date.now();
@@ -8866,6 +8910,20 @@ wss.on('connection', (ws, req) => {
           break;
         }
 
+        case 'QUICK_MATCH_RESPOND': {
+          const { code, accept } = payload || {};
+          if (!verifySocketCaller(msg)) break;
+          const memberCheck = verifySocketRoomMember(code);
+          if (!memberCheck) break;
+          const { room, playerId } = memberCheck;
+          if (!room.isQuickMatch || !room.quickMatchPending || room.state !== 'WAITING' || room.hostId !== playerId) break;
+          if (accept) {
+            startQuickMatchRoom(room);
+          }
+          // Declining is the normal ROOM_LEAVE: the other player stays and gets a new search / robot.
+          break;
+        }
+
         case 'ADD_LIVE_RIVAL': {
           const { code } = payload || {};
           if (!verifySocketCaller(msg)) break;
@@ -8957,6 +9015,12 @@ wss.on('connection', (ws, req) => {
             }
             if (wasActiveTurn || room.gameMode === 'SPEED_REVEAL_20S') {
               advanceSpeedTurnOnPlayerRemoval(room, verifiedPlayerId, prevOrder);
+            }
+            if (room.isQuickMatch && room.state === 'WAITING') {
+              // The other player left before the game started: go back to searching (robot after the usual wait)
+              room.quickMatchPending = false;
+              room.quickMatchFoundName = undefined;
+              if (humanPlayers.length === 1) scheduleQuickMatchBot(room.code);
             }
             broadcastToRoom(room.code, {
               type: 'ROOM_UPDATED',

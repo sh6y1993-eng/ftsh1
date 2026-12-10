@@ -121,5 +121,10 @@ check('Find-a-player: server waits 10 s for a real player, then adds a clearly l
 check('Find-a-player: every robot rival carries the 🤖 label', (serverSrcQM.match(/displayName: `🤖 \$\{pickedName\}`/g) || []).length === 2);
 check('Find-a-player: robot only joins a still-waiting quick-match room with exactly one human', /function scheduleQuickMatchBot[\s\S]{0,700}humans\.length !== 1/.test(serverSrcQM) && serverSrcQM.includes("room.state !== 'WAITING'"));
 
+
+check('Find-a-player: when a player is found, the waiting player is asked "تبي تلعب؟" (ابدأ / اطلع) and the finder sees a waiting note', lobbySrcQM.includes('data-testid="quick-match-found"') && lobbySrcQM.includes('data-testid="quick-match-accept"') && lobbySrcQM.includes('data-testid="quick-match-decline"') && lobbySrcQM.includes('data-testid="quick-match-found-wait"') && lobbySrcQM.includes("type: 'QUICK_MATCH_RESPOND'"));
+check('Find-a-player: server holds the start until the waiting player accepts, auto-starts after 10 s, and re-searches (robot) if they leave', serverSrcQM.includes('quickMatchPending = true') && serverSrcQM.includes('function scheduleQuickMatchAutoStart') && serverSrcQM.includes("case 'QUICK_MATCH_RESPOND'") && /case 'ROOM_LEAVE'[\s\S]{0,4000}scheduleQuickMatchBot\(room\.code\)/.test(serverSrcQM));
+check('Find-a-player: only the host of a pending quick-match room can accept', /case 'QUICK_MATCH_RESPOND'[\s\S]{0,700}room\.hostId !== playerId\) break/.test(serverSrcQM));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

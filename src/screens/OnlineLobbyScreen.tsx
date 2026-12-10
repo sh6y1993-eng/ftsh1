@@ -1340,6 +1340,22 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     }
   };
 
+  const handleQuickMatchAccept = () => {
+    if (!activeRoom) return;
+    sounds.playTap();
+    try {
+      wsRef.current?.send(
+        JSON.stringify({
+          type: 'QUICK_MATCH_RESPOND',
+          authToken: getVerifiedSessionAuth().token || undefined,
+          payload: { code: activeRoom.code, accept: true }
+        })
+      );
+    } catch {
+      // The server auto-starts after a few seconds anyway
+    }
+  };
+
   const handleLeaveWaitingRoom = async () => {
     sounds.playTap();
     const currentCode = activeRoom?.code;
@@ -2088,7 +2104,45 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           )}
 
-          {isQuickMatchWaiting && orderedPlayers.length < 2 && (
+          {activeRoom?.quickMatchPending && (
+            isHost ? (
+              <div
+                data-testid="quick-match-found"
+                className="p-3.5 rounded-2xl bg-emerald-500/15 border-2 border-emerald-400/60 text-emerald-100 text-center space-y-2.5"
+              >
+                <div className="text-sm font-black">
+                  🎮 لقينا لاعب: {activeRoom.quickMatchFoundName || 'لاعب'} — تبي تلعب؟
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="quick-match-accept"
+                    onClick={handleQuickMatchAccept}
+                    className="flex-1 py-2.5 rounded-full bg-lime-400 text-slate-950 font-black text-sm cursor-pointer active:scale-95"
+                  >
+                    ابدأ
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="quick-match-decline"
+                    onClick={() => void handleLeaveWaitingRoom()}
+                    className="flex-1 py-2.5 rounded-full bg-slate-800 border border-slate-600 text-slate-200 font-black text-sm cursor-pointer active:scale-95"
+                  >
+                    اطلع
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                data-testid="quick-match-found-wait"
+                className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-100 text-xs font-bold text-center animate-pulse"
+              >
+                ✅ لقينا لاعب! بانتظار تأكيده…
+              </div>
+            )
+          )}
+
+          {isQuickMatchWaiting && !activeRoom?.quickMatchPending && orderedPlayers.length < 2 && (
             <div
               data-testid="quick-match-searching"
               className="p-3 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-100 text-xs font-bold text-center animate-pulse"

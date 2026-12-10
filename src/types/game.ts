@@ -470,6 +470,8 @@ export interface OnlineRoom {
   gameMode?: OnlineGameModeId;
   difficulty?: OnlineDifficulty;
   speedTurnSeconds?: number;
+  quickMatchPending?: boolean;
+  quickMatchFoundName?: string;
   turnOrder?: string[];
   activeTurnPlayerId?: string;
   speedTurnSeq?: number;
