@@ -1224,7 +1224,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         ref={boardRef}
         dir="rtl"
         className={`letter-grid w-full board-max-w rounded-3xl relative overflow-hidden touch-none ${
-          isMagnified ? 'letter-grid-magnified p-1 sm:p-2' : 'p-2 sm:p-4'
+          isMagnified ? 'letter-grid-magnified p-1 sm:p-2' : gridSize > 8 ? 'letter-grid-boost p-2 sm:p-4' : 'p-2 sm:p-4'
         }`}
         style={{
           ['--cells' as any]: gridSize,
