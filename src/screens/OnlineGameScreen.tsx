@@ -2802,183 +2802,62 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
           </div>
         </div>
 
-        {/* All Players Battle Score Cards (Supports 2, 3, or 4 Players) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+        {/* Compact players strip (replaces the big player cards): name, score, effects, report / block */}
+        <div className="flex flex-col gap-1.5" data-testid="players-strip">
           {orderedHudPlayers.map((p, idx) => {
             const isMe = String(p.id) === String(playerId);
             const seatColor = getPlayerSeatColor(p.id, p.color);
-            const pWordsList = p.wordsFound || [];
-            const pWordsCount = pWordsList.length;
             const pHasShield = isMe ? myShieldActive : Boolean(oppShields[p.id]);
             const pDebuff = !isMe ? oppDebuffs[p.id] : null;
             const canModerate =
               !isMe &&
               Boolean(currentUser?.username && p.username) &&
               !p.id.startsWith('bot_');
-
             return (
               <div
                 key={p.id}
-                className="p-3 rounded-2xl bg-slate-950/90 border-2 flex flex-col gap-2 relative shadow-lg"
-                style={{
-                  borderColor: `${seatColor}88`,
-                  boxShadow: `0 6px 20px ${seatColor}1f`
-                }}
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border"
+                style={{ borderColor: `${seatColor}88` }}
               >
-                <div className="flex items-center gap-3">
-                  <img
-                    src={p.avatar || '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg'}
-                    alt={p.displayName}
-                    className="w-11 h-11 rounded-full object-cover border-2 shrink-0"
-                    style={{ borderColor: seatColor }}
-                  />
-                  <div className="text-right flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={`text-xs font-black truncate ${
-                          isMe ? getNameGlowClass(currentUser?.equippedNameGlow) : ''
-                        }`}
-                        style={!isMe ? { color: seatColor } : undefined}
-                      >
-                        {isMe ? `أنت (${p.displayName})` : `${p.displayName} (لاعب ${idx + 1})`}
-                      </span>
-                      <div className="flex items-center gap-1 flex-wrap justify-end">
-                        {canModerate && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                sounds.playTap();
-                                setReportTarget({
-                                  username: p.username,
-                                  displayName: p.displayName
-                                });
-                              }}
-                              className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer"
-                              title="الإبلاغ عن اللاعب"
-                            >
-                              <Flag className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={blockingOpponent}
-                              onClick={() => handleBlockOpponent(p.username, p.displayName)}
-                              className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer disabled:opacity-50"
-                              title="حظر اللاعب"
-                            >
-                              <Ban className="w-3 h-3" />
-                            </button>
-                          </>
-                        )}
-                        {isSpeedMode && !gameFinished && (() => {
-                          const isActiveTurn = Number(playerDeadlines[p.id]) > 0;
-                          const remSec = speedRemaining[p.id] ?? 20;
-                          return isActiveTurn ? (
-                            <span
-                              className={`text-[10px] font-black font-mono px-2.5 py-0.5 rounded-full border flex items-center gap-1 ${
-                                remSec <= 5
-                                  ? isMe
-                                    ? 'bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse'
-                                    : 'bg-emerald-500/25 border-emerald-400 text-emerald-200 animate-pulse'
-                                  : isMe
-                                  ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                                  : 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
-                              }`}
-                              title={
-                                isMe
-                                  ? 'دورك الآن (20 ثانية) لصيد كلمة قبل انتقال الدور وكشف حرف لخصمك'
-                                  : 'دور المنافس الآن (20 ثانية)'
-                              }
-                            >
-                              <Timer className="w-3 h-3" />
-                              <span>{isMe ? `دورك: ${remSec}ث` : `دوره: ${remSec}ث`}</span>
-                            </span>
-                          ) : (
-                            <span
-                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700 text-slate-400 flex items-center gap-1"
-                              title="بانتظار انتقال الدور (20 ثانية لكل لاعب على حدة)"
-                            >
-                              <Timer className="w-3 h-3 opacity-60" />
-                              <span>بانتظار الدور (20ث)</span>
-                            </span>
-                          );
-                        })()}
-                        {pHasShield && (
-                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
-                            🛡️ محمي
-                          </span>
-                        )}
-                        {pDebuff && (
-                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/60 text-amber-200 animate-pulse">
-                            {pDebuff.label} ({pDebuff.seconds}ث)
-                          </span>
-                        )}
-                        {(p.roundWins || 0) > 0 && (
-                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300">
-                            🏆 {p.roundWins}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between mt-1 gap-1.5 flex-wrap">
-                      <div
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border text-xs font-black"
-                        style={{
-                          backgroundColor: `${seatColor}26`,
-                          borderColor: `${seatColor}66`,
-                          color: '#f8fafc'
-                        }}
-                      >
-                        <span>{isMe ? `صدت: ${pWordsCount}` : `صاد: ${pWordsCount}`} كلمات</span>
-                      </div>
-                      <div className="text-left">
-                        <span className="text-sm font-black text-white">{p.score} نقطة</span>
-                        {(room.roundNumber || 1) > 1 && (
-                          <span className="block text-[10px] font-bold" style={{ color: seatColor }}>
-                            إجمالي: {p.totalScore ?? p.score}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="h-4 mt-0.5">
-                      {(p.streak || 0) >= 2 && (
-                        <span
-                          className="inline-flex items-center gap-0.5 text-[10px] font-black animate-bounce"
-                          style={{ color: seatColor }}
-                        >
-                          <Flame className="w-3 h-3 fill-current" />
-                          <span>كومبو x{p.streak}</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Captured Words Chips */}
-                <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-1.5 flex-nowrap overflow-x-auto h-[26px]" data-testid="player-words-row">
-                  <span className="text-[10px] font-bold text-slate-400">
-                    {isMe ? 'كلماتك:' : `كلمات ${p.displayName}:`}
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: seatColor }} />
+                <span
+                  className={`text-xs font-black truncate flex-1 min-w-0 ${isMe ? getNameGlowClass(currentUser?.equippedNameGlow) : ''}`}
+                  style={!isMe ? { color: seatColor } : undefined}
+                >
+                  {isMe ? `أنت (${p.displayName})` : `${p.displayName} (لاعب ${idx + 1})`}
+                </span>
+                {pHasShield && <span className="text-[10px] font-black text-emerald-300 shrink-0">🛡️</span>}
+                {pDebuff && (
+                  <span className="text-[10px] font-black px-1.5 rounded bg-amber-500/25 border border-amber-400/60 text-amber-200 animate-pulse shrink-0">
+                    {pDebuff.label} ({pDebuff.seconds}ث)
                   </span>
-                  {pWordsList.length === 0 ? (
-                    <span className="text-[10px] text-slate-500">
-                      {isMe ? 'لم تصد أي كلمة بعد...' : 'لم يصد أي كلمة بعد...'}
-                    </span>
-                  ) : (
-                    pWordsList.map(w => (
-                      <span
-                        key={w}
-                        className="px-2 py-0.5 rounded-full border text-[10px] font-black shrink-0 whitespace-nowrap"
-                        style={{
-                          backgroundColor: `${seatColor}30`,
-                          borderColor: seatColor,
-                          color: '#f8fafc'
-                        }}
-                      >
-                        {isMe ? '✓' : '★'} {getDisplayWord(w)}
-                      </span>
-                    ))
-                  )}
-                </div>
+                )}
+                {(p.roundWins || 0) > 0 && <span className="text-[10px] font-black text-amber-300 shrink-0">🏆 {p.roundWins}</span>}
+                <span className="text-xs font-black text-white shrink-0">{p.score} نقطة</span>
+                {canModerate && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playTap();
+                        setReportTarget({ username: p.username, displayName: p.displayName });
+                      }}
+                      className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer shrink-0"
+                      title="الإبلاغ عن اللاعب"
+                    >
+                      <Flag className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={blockingOpponent}
+                      onClick={() => handleBlockOpponent(p.username, p.displayName)}
+                      className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer disabled:opacity-50 shrink-0"
+                      title="حظر اللاعب"
+                    >
+                      <Ban className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
               </div>
             );
           })}
@@ -3137,8 +3016,18 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
                 : 'bg-slate-900/80 border-slate-600 text-slate-300'
             }`}
           >
-            <div className="text-base leading-tight">
-              {!activeId ? '⏳ بانتظار بدء الدور…' : mine ? `🟢 دورك الآن — ${rem}ث` : `⏳ دور ${activeName} — ${rem}ث`}
+            <div className="text-base leading-tight flex items-center justify-center gap-2">
+              <span>{!activeId ? '⏳ بانتظار بدء الدور…' : mine ? '🟢 دورك الآن' : `⏳ دور ${activeName}`}</span>
+              {activeId && (
+                <span
+                  data-testid="turn-timer"
+                  className={`inline-flex items-center justify-center min-w-[2.25rem] px-2 py-0.5 rounded-full border text-sm font-mono ${
+                    rem <= 5 ? 'bg-rose-500/30 border-rose-300 text-rose-100' : 'bg-slate-950/60 border-white/30 text-white'
+                  }`}
+                >
+                  {rem}
+                </span>
+              )}
             </div>
             {(
               <div className={`mt-1.5 h-1.5 rounded-full bg-slate-800 overflow-hidden ${activeId ? '' : 'invisible'}`}>
