@@ -36,6 +36,10 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
     const outer = outerRef.current;
     const inner = innerRef.current;
     if (!outer || !inner) return;
+    // While the on-screen keyboard is open for a field inside this page, keep the current scale. Re-measuring then
+    // sees a shorter screen and would squeeze the whole page.
+    const active = document.activeElement as HTMLElement | null;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && outer.contains(active)) return;
     // Natural height = height the content needs when nothing stretches it
     const previousMin = inner.style.minHeight;
     inner.style.minHeight = '0px';
@@ -55,10 +59,13 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
     if (ro && inner) ro.observe(inner);
     window.addEventListener('resize', measure);
     window.addEventListener('orientationchange', measure);
+    const onFocusOut = () => window.setTimeout(measure, 350);
+    window.addEventListener('focusout', onFocusOut);
     return () => {
       ro?.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('orientationchange', measure);
+      window.removeEventListener('focusout', onFocusOut);
     };
   }, [measure]);
 

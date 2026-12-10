@@ -16,6 +16,18 @@
   }
 }
 
+/* iOS zooms the whole page when a focused text field has a font smaller than 16px (it looked like the screen got
+   "pressed/zoomed" when typing a room code or creating an account). Keep fields at 16px on iOS and let them be typed in. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
 /* Adaptive UI scale for phones: every rem-based size (buttons, text, spacing) grows or shrinks with the device,
    limited by width AND height so short screens (iPhone SE) do not overflow. Tablets / desktop stay at 16px.
    Reference: 393 x 852 pt (iPhone 15 Pro) = 16px. */
