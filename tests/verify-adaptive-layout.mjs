@@ -131,5 +131,9 @@ const onlineSrcLeave = read('src/screens/OnlineGameScreen.tsx');
 check('Online: the header "مغادرة" button really leaves the room on the server (waits for it) before going to the lobby', onlineSrcLeave.includes('data-testid="leave-online-room"') && /data-testid="leave-online-room"/.test(onlineSrcLeave) && onlineSrcLeave.includes('exitFinishedMatch();') && !/sounds\.playTap\(\);\s*onExit\(\);/.test(onlineSrcLeave) && onlineSrcLeave.includes("fetch('/api/rooms/leave'") && onlineSrcLeave.includes('Promise.race'));
 check('Online: leaving is not limited to finished matches any more', !onlineSrcLeave.includes("current.state === 'FINISHED' || current.seriesCompleted)) {"));
 
+
+const serverSrcDc = read('server.ts');
+check('Rooms: a player who drops mid-match can come back within 90 s, then the seat is freed (no stuck tables)', serverSrcDc.includes('PLAYING_ROOM_RECONNECT_GRACE_MS = 90_000') && serverSrcDc.includes('function schedulePlayingRoomDisconnectCleanup') && /ws\.on\('close'[\s\S]{0,2500}schedulePlayingRoomDisconnectCleanup\(boundRoomCode, boundPlayerId\)/.test(serverSrcDc) && /function schedulePlayingRoomDisconnectCleanup[\s\S]{0,900}player\.connected\) return/.test(serverSrcDc));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

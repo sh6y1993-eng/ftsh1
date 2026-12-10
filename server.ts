@@ -1491,6 +1491,56 @@ function scheduleAbandonedPlayingRoomCleanup(code: string, delayMs = RESTORED_PL
   timer.unref?.();
 }
 
+/** How long a player who dropped out of a running match may come back before their seat is freed. */
+const PLAYING_ROOM_RECONNECT_GRACE_MS = 90_000;
+const playingRoomDisconnectTimers = new Map<string, NodeJS.Timeout>();
+
+/**
+ * A player lost their connection in the middle of a match. Short drop (app in background, network blip): they get back
+ * in automatically within the grace period. Longer than that: they are removed from the match (same as leaving) so the
+ * table never stays "stuck" and the lobby never drags them back into a dead room.
+ */
+function schedulePlayingRoomDisconnectCleanup(code: string, playerId: string) {
+  const key = `${code}:${playerId}`;
+  const previous = playingRoomDisconnectTimers.get(key);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    playingRoomDisconnectTimers.delete(key);
+    const room = activeRooms[code];
+    if (!room || room.state !== 'PLAYING') return;
+    const player = room.players[playerId];
+    if (!player || player.connected) return;
+
+    const prevOrder = getOrderedActiveRoomPlayerIds(room);
+    const wasActiveTurn = room.activeTurnPlayerId === playerId;
+    delete room.players[playerId];
+    roomSockets[code]?.delete(playerId);
+    const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+    if (humans.length === 0) {
+      clearRoomBotTimers(code);
+      clearRoomSpeedTimer(code);
+      delete activeRooms[code];
+      delete roomSockets[code];
+    } else {
+      if (room.hostId === playerId) {
+        const nextHost = humans.find(p => p.connected) || humans[0];
+        room.hostId = nextHost.id;
+        Object.values(room.players).forEach(p => {
+          p.isHost = p.id === nextHost.id;
+        });
+      }
+      if (wasActiveTurn || room.gameMode === 'SPEED_REVEAL_20S') {
+        advanceSpeedTurnOnPlayerRemoval(room, playerId, prevOrder);
+      }
+      broadcastToRoom(code, { type: 'ROOM_UPDATED', payload: { room: sanitizeRoomForClient(room) } });
+    }
+    broadcastPublicRooms();
+    broadcastPresenceUpdate();
+  }, PLAYING_ROOM_RECONNECT_GRACE_MS);
+  timer.unref?.();
+  playingRoomDisconnectTimers.set(key, timer);
+}
+
 /** Starts the SPEED_REVEAL deadline ticker for an existing match without resetting its turn state. */
 function ensureSpeedRoomTicker(code: string) {
   if (roomSpeedTimers[code]) return;
@@ -9643,6 +9693,9 @@ wss.on('connection', (ws, req) => {
           // An explicit leave (REST /api/rooms/leave or WS ROOM_LEAVE) still removes immediately.
           scheduleWaitingRoomRemoval(boundRoomCode, boundPlayerId);
           broadcastPublicRooms();
+        } else if (room.state === 'PLAYING') {
+          // Mid-match drop: allow a quick return, otherwise free the seat (no more stuck tables)
+          schedulePlayingRoomDisconnectCleanup(boundRoomCode, boundPlayerId);
         }
       }
       roomSockets[boundRoomCode]?.delete(boundPlayerId);
