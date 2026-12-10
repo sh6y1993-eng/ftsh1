@@ -200,3 +200,17 @@ html.eye-comfort-active .safe-screen {
     font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 1) !important;
   }
 }
+
+/* Bigger grids (10x10, 12x12) keep letters as large as their tile allows,
+   so the letters do not look small after stage 10. The layout does not change. */
+.letter-grid-boost {
+  container-type: inline-size;
+}
+.letter-grid-boost [data-cell-row] {
+  font-weight: 900;
+}
+@supports (width: 1cqw) {
+  .letter-grid-boost [data-cell-row] {
+    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.95) !important;
+  }
+}
