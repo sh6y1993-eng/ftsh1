@@ -57,6 +57,31 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState('');
+  const [grant, setGrant] = useState({ username: '', userId: '', categoryId: 'kuwait_heritage', fromLevel: '1', toLevel: '10', stars: '3', note: '' });
+  const handleGrantLevels = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setActionMsg('');
+    try {
+      const res = await apiFetch('/api/admin/accounts/grant-levels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+        body: JSON.stringify({
+          username: grant.username.trim(),
+          userId: grant.userId.trim(),
+          categoryId: grant.categoryId.trim(),
+          fromLevel: Number(grant.fromLevel),
+          toLevel: Number(grant.toLevel),
+          stars: Number(grant.stars),
+          note: grant.note
+        })
+      });
+      const data = await res.json().catch(() => null);
+      setActionMsg(data?.success ? `تمت إضافة ${data.added} مرحلة (الإجمالي ${data.completedLevelsCount})` : (data?.error || 'تعذرت إضافة المراحل'));
+    } catch {
+      setActionMsg('حدث خطأ أثناء الاتصال بالخادم');
+    }
+  };
 
   const fetchReports = useCallback(async (tokenToUse: string) => {
     if (!tokenToUse) return;
@@ -272,6 +297,29 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
               {actionMsg}
             </div>
           )}
+
+          <form onSubmit={handleGrantLevels} data-testid="grant-levels-form" className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+            <div className="text-sm font-black text-white">إضافة مراحل مكتملة للاعب</div>
+            {([
+              ['username', 'اسم المستخدم (username)'],
+              ['userId', 'معرّف الحساب (id)'],
+              ['categoryId', 'القسم (مثل animals_nature)'],
+              ['fromLevel', 'من مرحلة'],
+              ['toLevel', 'إلى مرحلة'],
+              ['stars', 'النجوم (1-3)'],
+              ['note', 'سبب الإضافة (10 أحرف على الأقل)']
+            ] as const).map(([k, ph]) => (
+              <input
+                key={k}
+                dir="ltr"
+                value={(grant as any)[k]}
+                onChange={ev => setGrant(g => ({ ...g, [k]: ev.target.value }))}
+                placeholder={ph}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm"
+              />
+            ))}
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">إضافة المراحل</button>
+          </form>
 
           {/* Reports List */}
           <div className="space-y-3">

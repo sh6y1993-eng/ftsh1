@@ -4531,6 +4531,38 @@ function appendAdminAudit(action: string, user: UserRecord, note: string) {
   db.adminAuditLog = db.adminAuditLog.slice(0, 200);
 }
 
+app.post('/api/admin/accounts/grant-levels', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const target = findReviewTarget(res, req.body);
+  if (!target) return;
+  const { user, note } = target;
+  const categoryId = String(req.body?.categoryId || '').trim();
+  const from = Math.floor(Number(req.body?.fromLevel));
+  const to = Math.floor(Number(req.body?.toLevel));
+  const stars = Math.min(3, Math.max(1, Math.floor(Number(req.body?.stars) || 3)));
+  if (!/^[a-z0-9_]{3,60}$/.test(categoryId) || !Number.isFinite(from) || !Number.isFinite(to) || from < 1 || to < from || to > 50) {
+    res.status(400).json({ success: false, error: 'القسم أو نطاق المراحل غير صحيح (من 1 إلى 50)' });
+    return;
+  }
+  if (!user.completedLevels || typeof user.completedLevels !== 'object') user.completedLevels = {};
+  let added = 0;
+  const now = Date.now();
+  for (let n = from; n <= to; n++) {
+    const key = `${categoryId}_${n}`;
+    if (user.completedLevels[key]) continue;
+    user.completedLevels[key] = { stars, bestTime: 0, score: 0, accuracy: 100, completedAt: now } as any;
+    added++;
+  }
+  user.completedLevelsCount = Object.keys(user.completedLevels).length;
+  user.totalScore = Object.values(user.completedLevels).reduce((acc: number, l: any) => acc + (l.score || 0), 0);
+  appendAdminAudit('GRANT_LEVELS', user, `${categoryId} ${from}-${to} (+${added}) ${note}`);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  res.json({ success: true, added, completedLevelsCount: user.completedLevelsCount });
+});
+
 app.get('/api/admin/accounts/reviews', (req, res) => {
   if (!requireAdminSessionOrReply(req, res)) return;
   const accounts = Object.values(db.users)
