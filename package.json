@@ -22,7 +22,8 @@
     "test:startup": "npx tsx tests/verify-startup-security.mjs",
     "test:all": "npx tsx tests/verify-database-recovery.mjs && npx tsx tests/verify-security-remediation.mjs && npx tsx tests/verify-startup-security.mjs",
     "ios:sync": "vite build && cap sync ios",
-    "ios:open": "cap open ios"
+    "ios:open": "cap open ios",
+    "test:mystery": "node tests/verify-mystery-mode.mjs"
   },
   "dependencies": {
     "@apple/app-store-server-library": "3.1.0",

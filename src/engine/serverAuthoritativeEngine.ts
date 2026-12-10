@@ -64,6 +64,16 @@ export interface ActiveStageSession {
   doubleBoostActive: boolean;
   completed: boolean;
   completedAt?: number;
+  /** Only for the «المجهول» category: server-side clue state (the answers never leave the server). */
+  mystery?: {
+    questionIds: string[];
+    /** Opaque ids the client sees instead of the answers (same order as questionIds). */
+    tokens: string[];
+    currentIndex: number;
+    clueShownAt: number;
+    hintsOnClue: number;
+    clueScores: number[];
+  };
 }
 
 export interface ServerUnifiedDailyAttemptRecord {

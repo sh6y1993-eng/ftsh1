@@ -1,6 +1,7 @@
 import React from 'react';
 import { Category, PlayerProfile, ScreenState } from '../types/game';
 import { CATEGORIES, PREMIUM_CATEGORIES } from '../engine/gameCategories';
+import { MYSTERY_CATEGORY } from '../engine/mysteryMeta';
 import { sounds } from '../utils/audio';
 
 interface CategoryScreenProps {
@@ -597,6 +598,48 @@ export const CategoryScreen: React.FC<CategoryScreenProps> = ({
             );
           })}
         </div>
+
+        {/* «المجهول»: clue-driven mode (read the hint, deduce the answer, find it in the grid) */}
+        {(() => {
+          const mysteryStats = getCategoryStats(MYSTERY_CATEGORY.id);
+          return (
+            <div className="relative z-20 w-full max-w-5xl xl:max-w-6xl mx-auto px-4 sm:px-8 pb-6">
+              <button
+                type="button"
+                data-testid="mystery-category-card"
+                onClick={() => {
+                  sounds.playTap();
+                  onSelectCategory(MYSTERY_CATEGORY);
+                }}
+                className="group w-full rounded-[24px] sm:rounded-[28px] p-3.5 sm:p-5 flex items-center gap-3.5 text-right cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
+                dir="rtl"
+                style={{
+                  background: 'linear-gradient(135deg, #0b4666 0%, #062b41 55%, #031a29 100%)',
+                  border: '2px solid #22d3ee',
+                  boxShadow: 'inset 0 2px 3px rgba(186, 230, 253, 0.35), 0 8px 20px rgba(0, 0, 0, 0.6), 0 0 18px rgba(34, 211, 238, 0.25)'
+                }}
+              >
+                <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#031a29] border border-cyan-300/60 flex items-center justify-center text-3xl shrink-0 group-hover:scale-105 transition-transform">
+                  🧩
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="flex items-center gap-2">
+                    <span className="text-lg sm:text-2xl font-black text-white">{MYSTERY_CATEGORY.name}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-lime-400/20 border border-lime-300/60 text-lime-300 text-[10px] sm:text-xs font-black">جديد</span>
+                  </span>
+                  <span className="block text-[11px] sm:text-sm font-bold text-[#d1e5f0] leading-snug mt-0.5">
+                    ألغاز وثقافة وذكاء: اقرأ التلميح، استنتج الإجابة، ثم ابحث عنها
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs sm:text-sm font-black text-cyan-200 tabular-nums">
+                  {mysteryStats.completed > 0
+                    ? `${mysteryStats.completed} / ${MYSTERY_CATEGORY.totalLevels}`
+                    : `${MYSTERY_CATEGORY.totalLevels} مرحلة`}
+                </span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Unlocked Premium Challenge Categories from the Store */}
         {PREMIUM_CATEGORIES.some(pc => (user?.unlockedCategories || []).includes(pc.id)) && (

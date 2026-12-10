@@ -23,7 +23,7 @@ export const LevelSelectScreen: React.FC<LevelSelectScreenProps> = ({
 
     let previousCompleted = true; // Stage 1 is always unlocked
 
-    for (let i = 1; i <= 50; i++) {
+    for (let i = 1; i <= category.totalLevels; i++) {
       const cfg = getLevelConfig(category.id, i);
       const record = completedMap[`${category.id}_${i}`];
 
