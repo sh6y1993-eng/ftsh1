@@ -6,6 +6,7 @@ import {
   Tv,
   Eye,
   Sun,
+  Type,
   HelpCircle,
   ArrowRight,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   ShieldOff
 } from 'lucide-react';
 import { sounds } from '../utils/audio';
+import { isBigTextEnabled, setBigTextEnabled } from '../utils/bigText';
 import { apiFetch, deletePlayerAccountPermanently } from '../services/supabaseClient';
 
 export type EyeComfortIntensity = 'SOFT' | 'WARM' | 'DEEP';
@@ -54,6 +56,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onAccountDeleted,
   onLogout
 }) => {
+  const [bigText, setBigText] = useState<boolean>(() => isBigTextEnabled());
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -197,6 +200,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
               أصوات النقر والاحتفال التفاعلية مع دعم استجابة اللمس Haptics على iPhone
+            </p>
+          </div>
+        </div>
+
+        {/* Big Text Mode (الخط الكبير) */}
+        <div className="flex items-center justify-between p-4 rounded-2xl bg-slate-950 border border-slate-800" data-testid="big-text-toggle">
+          <button
+            onClick={() => {
+              sounds.playTap();
+              const next = !bigText;
+              setBigText(next);
+              setBigTextEnabled(next);
+            }}
+            className={`w-12 h-7 rounded-full p-1 transition-colors cursor-pointer ${
+              bigText ? 'bg-sky-500' : 'bg-slate-700'
+            }`}
+            aria-pressed={bigText}
+          >
+            <div
+              className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                bigText ? 'translate-x-[-20px]' : 'translate-x-0'
+              }`}
+            />
+          </button>
+
+          <div className="text-right">
+            <div className="flex items-center justify-end gap-2 text-sm font-bold text-white">
+              <span>الخط الكبير (لكبار السن والتلفزيون)</span>
+              <Type className="w-4 h-4 text-sky-400" />
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              يكبّر الكتابة وحروف الشبكة في كل اللعبة ليسهل قراءتها
             </p>
           </div>
         </div>
