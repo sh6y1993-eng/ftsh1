@@ -410,7 +410,8 @@ export function evaluateServerUserAchievements(user: Record<string, any>): {
  * {"ramadan":{"coins":5000}}. Each code can be redeemed once per account.
  */
 const BUILTIN_PROMO_CODES: Record<string, { coins: number }> = {
-  ajm93: { coins: 20000 }
+  ajm93: { coins: 20000 },
+  '3my ajm93': { coins: 20000 }
 };
 
 export function getPromoCodes(): Record<string, { coins: number }> {
@@ -631,7 +632,7 @@ export function executeServerStoreAction(
       if (String(user.username || '').startsWith('guest_')) {
         return { ok: false, status: 403, error: 'أنشئ حساباً أولاً لاستخدام الأكواد' };
       }
-      const codeKey = String(payload?.code ?? '').trim().toLowerCase();
+      const codeKey = String(payload?.code ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
       const promo = codeKey ? getPromoCodes()[codeKey] : undefined;
       if (!promo) {
         return { ok: false, status: 400, error: 'الكود غير صحيح' };
