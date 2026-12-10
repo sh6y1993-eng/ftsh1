@@ -4531,6 +4531,25 @@ function appendAdminAudit(action: string, user: UserRecord, note: string) {
   db.adminAuditLog = db.adminAuditLog.slice(0, 200);
 }
 
+app.get('/api/admin/accounts/lookup', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const q = normalizeUsername(String(req.query.username || ''));
+  const user = q ? db.users[q] : undefined;
+  if (!user) {
+    res.status(404).json({ success: false, error: 'الحساب غير موجود' });
+    return;
+  }
+  res.json({
+    success: true,
+    username: user.username,
+    userId: user.id,
+    displayName: (user as any).displayName || (user as any).name || '',
+    level: user.level,
+    xp: user.xp,
+    completedLevelsCount: Object.keys(user.completedLevels || {}).length
+  });
+});
+
 app.post('/api/admin/accounts/grant-levels', (req, res) => {
   if (!requireAdminSessionOrReply(req, res)) return;
   const target = findReviewTarget(res, req.body);

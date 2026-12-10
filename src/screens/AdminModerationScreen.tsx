@@ -58,6 +58,24 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState('');
   const [grant, setGrant] = useState({ username: '', userId: '', categoryId: 'kuwait_heritage', fromLevel: '1', toLevel: '10', stars: '3', note: '' });
+  const handleLookup = async () => {
+    if (!adminToken || !grant.username.trim()) return;
+    setActionMsg('');
+    try {
+      const res = await apiFetch(`/api/admin/accounts/lookup?username=${encodeURIComponent(grant.username.trim())}`, {
+        headers: { 'x-admin-token': adminToken }
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.success) {
+        setGrant(g => ({ ...g, userId: data.userId }));
+        setActionMsg(`وُجد الحساب: ${data.displayName || data.username} — مستوى ${data.level}، مراحل مكتملة ${data.completedLevelsCount}. تم تعبئة المعرّف.`);
+      } else {
+        setActionMsg(data?.error || 'الحساب غير موجود');
+      }
+    } catch {
+      setActionMsg('حدث خطأ أثناء الاتصال بالخادم');
+    }
+  };
   const handleGrantLevels = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToken) return;
@@ -318,6 +336,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm"
               />
             ))}
+            <button type="button" onClick={handleLookup} data-testid="lookup-account" className="w-full py-2.5 rounded-xl bg-slate-700 text-white font-black text-sm cursor-pointer">بحث عن الحساب وتعبئة المعرّف</button>
             <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">إضافة المراحل</button>
           </form>
 
