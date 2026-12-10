@@ -3090,6 +3090,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
           frozenSeconds={myFrozenSeconds}
           sandstormSeconds={mySandstormSeconds}
           tvMode={tvMode}
+          letterMagnifier
         />
       </div>
 

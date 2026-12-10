@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Eye, Sun, Moon, Hash } from 'lucide-react';
+import { Eye, Sun, Moon, Hash, ZoomIn } from 'lucide-react';
 import { WordPlacement } from '../types/game';
 import {
   getLineBetweenCells,
@@ -32,6 +32,8 @@ interface GameBoardProps {
   frozenSeconds?: number;
   sandstormSeconds?: number;
   tvMode?: boolean;
+  /** Shows the 🔍 magnifier toggle: letters get bigger INSIDE their cells (cell size / page height never change). */
+  letterMagnifier?: boolean;
 }
 
 export const GameBoard: React.FC<GameBoardProps> = ({
@@ -55,7 +57,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   trailStyleId,
   frozenSeconds = 0,
   sandstormSeconds = 0,
-  tvMode = false
+  tvMode = false,
+  letterMagnifier = false
 }) => {
   const activeBoardTheme = getBoardThemeById(boardThemeId);
   const activeTrailStyle = getTrailStyleById(trailStyleId);
@@ -75,6 +78,26 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       return false;
     }
   });
+  const [magnified, setMagnified] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('fatteshha_letter_magnifier') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const isMagnified = letterMagnifier && magnified;
+  const toggleMagnifier = () => {
+    sounds.playTap();
+    setMagnified(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('fatteshha_letter_magnifier', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
   const [showCellNumbers, setShowCellNumbers] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('fatteshha_board_show_numbers');
@@ -1085,6 +1108,25 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           </div>
         </div>
 
+        <div className="flex items-center gap-1.5 shrink-0">
+        {letterMagnifier && (
+          <button
+            type="button"
+            data-testid="letter-magnifier"
+            aria-pressed={magnified}
+            aria-label="تكبير الحروف"
+            title="تكبير الحروف داخل الخانات"
+            onClick={toggleMagnifier}
+            className={`px-2 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+              magnified
+                ? 'bg-cyan-500/25 border-cyan-300/80 text-cyan-100'
+                : 'bg-slate-900/85 border-slate-700/75 text-slate-300 hover:text-white'
+            }`}
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+            <span>{magnified ? 'مكبّر' : 'تكبير'}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={toggleCellNumbers}
@@ -1097,6 +1139,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           <Hash className="w-3 h-3" />
           <span>{showCellNumbers ? 'إخفاء الأرقام' : 'إظهار الأرقام'}</span>
         </button>
+        </div>
       </div>
 
       {/* TV Mode Selection Helper & Live Selected Letters Bar */}
@@ -1180,11 +1223,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       <div
         ref={boardRef}
         dir="rtl"
-        className="letter-grid w-full board-max-w p-2 sm:p-4 rounded-3xl relative overflow-hidden touch-none"
+        className={`letter-grid w-full board-max-w rounded-3xl relative overflow-hidden touch-none ${
+          isMagnified ? 'letter-grid-magnified p-1 sm:p-2' : 'p-2 sm:p-4'
+        }`}
         style={{
+          ['--cells' as any]: gridSize,
+          ['--gap' as any]: isMagnified ? '2px' : gridSize > 10 ? '4px' : '6px',
           display: 'grid',
           gridTemplateColumns: `repeat(${gridSize}, minmax(0, 1fr))`,
-          gap: gridSize > 10 ? '4px' : '6px',
+          gap: isMagnified ? '2px' : gridSize > 10 ? '4px' : '6px',
           touchAction: 'none',
           WebkitUserSelect: 'none',
           userSelect: 'none',
@@ -1309,12 +1356,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 >
                   <span
                     className={`pointer-events-none leading-none font-black ${
-                      showCellNumbers ? 'pb-2 sm:pb-2.5' : ''
+                      showCellNumbers && !isMagnified ? 'pb-2 sm:pb-2.5' : ''
                     }`}
                   >
                     {letter}
                   </span>
-                  {showCellNumbers && (
+                  {showCellNumbers && !isMagnified && (
                     <span
                       dir="ltr"
                       className={`pointer-events-none absolute bottom-[2px] inset-x-0 text-center leading-none font-mono font-semibold tabular-nums ${

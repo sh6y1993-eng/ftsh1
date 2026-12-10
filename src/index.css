@@ -183,3 +183,20 @@ html.eye-comfort-active .safe-screen {
   -webkit-backdrop-filter: brightness(0.86) contrast(0.93);
 }
 
+
+/* Letter magnifier (online board). The board keeps the same outer width, so the tiles keep their aspect ratio and the
+   board height stays the same (within ~2px): tighter gaps/padding give each tile more room, and the letter grows to fill
+   it. Nothing around the board moves, so there is no extra scrolling. */
+.letter-grid-magnified {
+  container-type: inline-size;
+}
+.letter-grid-magnified [data-cell-row] {
+  font-size: min(44px, 9vw) !important;
+  font-weight: 900;
+}
+@supports (width: 1cqw) {
+  .letter-grid-magnified [data-cell-row] {
+    /* the letter is as big as its tile is wide */
+    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 1) !important;
+  }
+}

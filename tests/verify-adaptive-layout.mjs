@@ -151,5 +151,18 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
   /app\.delete\('\/api\/admin\/announcements/.test(read('server.ts')) &&
   /announcement-form/.test(read('src/screens/AdminModerationScreen.tsx')));
 
+{
+  const gb = read('src/components/GameBoard.tsx');
+  const css = read('src/index.css');
+  check('Online board has a magnifier toggle that is OFF unless the screen asks for it (solo/local unchanged)',
+    /letterMagnifier = false/.test(gb) && /\{letterMagnifier && \(/.test(gb) && /\bletterMagnifier\b\s*\/>/.test(read('src/screens/OnlineGameScreen.tsx')) && !/letterMagnifier/.test(read('src/screens/SoloGameScreen.tsx')) && !/letterMagnifier/.test(read('src/screens/LocalMultiGameScreen.tsx')));
+  check('Magnifier choice is remembered and only restyles the letters/gaps (no height-changing props)',
+    /fatteshha_letter_magnifier/.test(gb) && /letter-grid-magnified/.test(gb) && !/magnif[\s\S]{0,80}(aspect|min-h|height)/i.test(css.slice(css.indexOf('.letter-grid-magnified'))));
+  check('Magnified letters scale from the real tile width (container query) with a safe fallback',
+    /container-type: inline-size/.test(css) && /@supports \(width: 1cqw\)/.test(css) && /100cqw/.test(css));
+  check('Magnifier keeps selection/hit-testing intact (cells keep data-cell-row/col, only classes change)',
+    /data-cell-row=\{rIdx\}/.test(gb) && /isMagnified \? 'letter-grid-magnified p-1 sm:p-2' : 'p-2 sm:p-4'/.test(gb));
+}
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
