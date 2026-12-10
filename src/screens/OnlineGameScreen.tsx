@@ -2721,8 +2721,8 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
 
   return (
     <div className="safe-screen min-h-dvh w-full max-w-5xl mx-auto" dir="rtl">
-      <FitToScreen>
-      <div className="p-2.5 sm:p-5 space-y-3">
+      <FitToScreen minScale={0.55}>
+      <div className="p-2.5 sm:p-5 space-y-2 sm:space-y-3">
       {/* Top Multiplayer Word Race HUD */}
       <div
         className="rounded-3xl p-3.5 sm:p-4 shadow-2xl border border-sky-500/30 relative overflow-hidden"
@@ -2747,7 +2747,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
             {isSpeedMode ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200 text-xs font-black">
                 <Timer className="w-3.5 h-3.5 text-amber-300" />
-                <span>التحدي الخاطف (20ث): تأخرك يكشف حرفاً عند خصمك فقط • {categoryObj.name}</span>
+                <span>التحدي الخاطف (20ث) • {categoryObj.name}</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-lime-400/15 border border-lime-400/30 text-lime-300 text-xs font-black">
@@ -3065,27 +3065,12 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
 
       {/* Online Battle Action Cards Bar (كروت التأثير على الخصم والدفاع - تُشترى بالعملات) */}
       <div
-        className="rounded-2xl p-2.5 sm:p-3 border border-amber-400/45 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        className="rounded-2xl px-2 py-1.5 border border-amber-400/45 shadow-lg flex flex-row items-center justify-between gap-2"
         style={{
           background: 'linear-gradient(180deg, rgba(11, 32, 54, 0.94) 0%, rgba(5, 16, 28, 0.98) 100%)'
         }}
       >
-        <div className="flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 text-xs font-black text-amber-300">
-            <Shield className="w-4 h-4 text-amber-400" />
-            <span>كروت التحدي الأونلاين:</span>
-            <span className="px-2 py-0.5 rounded-full bg-slate-800 text-cyan-300 text-[10px]">
-              كل كرت مرة كل دقيقتين
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowStoreModal(true)}
-            className="sm:hidden px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-300 text-[10px] font-black cursor-pointer"
-          >
-            شراء كروت 🪙
-          </button>
-        </div>
+        <Shield className="w-4 h-4 text-amber-400 shrink-0" aria-label="كروت التحدي الأونلاين" />
 
         <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
           {BATTLE_CARD_ITEMS.map(card => {
@@ -3116,9 +3101,9 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
         <button
           type="button"
           onClick={() => setShowStoreModal(true)}
-          className="hidden sm:flex px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-300 text-[11px] font-black items-center gap-1 shrink-0 cursor-pointer"
+          className="flex px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-300 text-[11px] font-black items-center gap-1 shrink-0 cursor-pointer"
         >
-          شراء كروت 🪙
+          🪙 شراء
         </button>
       </div>
 
