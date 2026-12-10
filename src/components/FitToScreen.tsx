@@ -31,6 +31,13 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
   const innerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [needsScroll, setNeedsScroll] = useState(false);
+  // Anti-flicker: shrinking the page makes it wider (width = 100/scale %), which can re-wrap text and make it
+  // shorter, which then asks for a bigger scale, which makes it taller again... and the page jumps forever.
+  // When the scale reverses direction twice within 2.5 s we lock the smaller one (it can still shrink further).
+  const scaleRef = useRef(1);
+  const lastDirRef = useRef<0 | 1 | -1>(0);
+  const reversalsRef = useRef<number[]>([]);
+  const lockedRef = useRef<number | null>(null);
 
   const measure = useCallback(() => {
     const outer = outerRef.current;
@@ -46,8 +53,25 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
     const natural = inner.offsetHeight;
     inner.style.minHeight = previousMin;
     // Wide viewports (tablet landscape / desktop) are never shrunk: they scroll like a normal page
-    const next = window.innerWidth >= maxViewportWidth ? 1 : computeFitScale(outer.clientHeight, natural, minScale);
-    setScale(prev => (Math.abs(prev - next) < 0.01 ? prev : next));
+    let next = window.innerWidth >= maxViewportWidth ? 1 : computeFitScale(outer.clientHeight, natural, minScale);
+    let target = next;
+    const prevScale = scaleRef.current;
+    if (lockedRef.current !== null && target > lockedRef.current) target = lockedRef.current;
+    if (Math.abs(prevScale - target) >= 0.01) {
+      const dir: 1 | -1 = target > prevScale ? 1 : -1;
+      const now = Date.now();
+      if (lastDirRef.current !== 0 && dir !== lastDirRef.current) {
+        reversalsRef.current = [...reversalsRef.current.filter(t => now - t < 2500), now];
+        if (reversalsRef.current.length >= 2) {
+          lockedRef.current = Math.min(prevScale, target);
+          target = Math.min(target, lockedRef.current);
+        }
+      }
+      lastDirRef.current = dir;
+      scaleRef.current = target;
+      setScale(target);
+    }
+    next = target;
     // Whatever still does not fit (at the smallest allowed scale, or on wide screens) scrolls instead of being cut off
     setNeedsScroll(natural * next > outer.clientHeight + 2);
   }, [maxViewportWidth, minScale]);
@@ -57,14 +81,19 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
     const inner = innerRef.current;
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measure()) : null;
     if (ro && inner) ro.observe(inner);
-    window.addEventListener('resize', measure);
-    window.addEventListener('orientationchange', measure);
+    const onResize = () => {
+      lockedRef.current = null;
+      reversalsRef.current = [];
+      measure();
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
     const onFocusOut = () => window.setTimeout(measure, 350);
     window.addEventListener('focusout', onFocusOut);
     return () => {
       ro?.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('orientationchange', measure);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
       window.removeEventListener('focusout', onFocusOut);
     };
   }, [measure]);
