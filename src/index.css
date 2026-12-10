@@ -211,6 +211,10 @@ html.eye-comfort-active .safe-screen {
 }
 @supports (width: 1cqw) {
   .letter-grid-boost [data-cell-row] {
+    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.95) !important;
+  }
+}
+
 /* وضع الخط الكبير (كبار السن / التلفزيون): كل النصوص المبنية على rem تكبر 25%،
    وحروف الشبكة تملأ مربعها بالكامل. FitToScreen يصغّر الصفحة تلقائياً إن زادت عن الشاشة. */
 html.big-text {

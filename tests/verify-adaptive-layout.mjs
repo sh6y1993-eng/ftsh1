@@ -170,6 +170,12 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Big-text mode: persisted toggle in settings applies html.big-text, enlarging text and grid letters',
       /big-text/.test(bt) && /big-text-toggle/.test(st) && /html\.big-text \.letter-grid/.test(css) && /html\.big-text \{\s*font-size: 125%/.test(css));
   }
+  {
+    const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const open = (noComments.match(/\{/g) || []).length;
+    const close = (noComments.match(/\}/g) || []).length;
+    check('index.css has balanced braces (a broken CSS file fails the Render build)', open === close);
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
