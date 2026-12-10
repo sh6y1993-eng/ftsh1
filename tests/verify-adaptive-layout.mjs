@@ -137,5 +137,11 @@ check('Rooms: a player who drops mid-match can come back within 90 s, then the s
 
 check('Online: pressing مغادرة sends ROOM_LEAVE over the socket immediately, plus REST as a safety net', /exitFinishedMatch = useCallback[\s\S]{0,1500}type: 'ROOM_LEAVE'[\s\S]{0,900}fetch\('\/api\/rooms\/leave'/.test(onlineSrcLeave));
 
+
+const appSrcAu = read('src/App.tsx');
+const sbSrcAu = read('src/services/supabaseClient.ts');
+check('Apple sign-in (iPhone): no second Supabase session is created next to the server session', !/signInWithIdToken\(/.test(sbSrcAu.slice(sbSrcAu.indexOf('export async function signInWithAppleOAuth'), sbSrcAu.indexOf('export async function authenticateWithAppleAccount'))));
+check('Apple sign-in: a leftover Supabase session never replaces the account that has a real server session (and old Apple sessions are signed out)', appSrcAu.includes('hasServerSession') && appSrcAu.includes("provider === 'apple' && isNativeIOSApp()") && appSrcAu.includes("signOut({ scope: 'local' })"));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
