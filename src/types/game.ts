@@ -378,6 +378,7 @@ export interface PlayerProfile {
   unlockedCategories?: string[];
   unlockedAvatars?: string[];
   unlockedOnlineModes?: string[];
+  speedTrialUsed?: boolean;
   isVip?: boolean;
   seasonXp?: number;
   claimedSeasonTiers?: number[];
@@ -469,6 +470,8 @@ export interface OnlineRoom {
   gameMode?: OnlineGameModeId;
   difficulty?: OnlineDifficulty;
   speedTurnSeconds?: number;
+  quickMatchPending?: boolean;
+  quickMatchFoundName?: string;
   turnOrder?: string[];
   activeTurnPlayerId?: string;
   speedTurnSeq?: number;

@@ -33,7 +33,7 @@ import { DailyChallengeScreen } from './screens/DailyChallengeScreen';
 import { AdminModerationScreen } from './screens/AdminModerationScreen';
 import { ResultsModal } from './screens/ResultsModal';
 import { sounds } from './utils/audio';
-import { initializeIOSNativePlatform, resolveWebSocketUrl } from './utils/iosNative';
+import { initializeIOSNativePlatform, resolveWebSocketUrl, isNativeIOSApp } from './utils/iosNative';
 import {
   saveUserToLocalMap,
   syncProfileWithSupabase,
@@ -243,6 +243,34 @@ export default function App() {
     const applySupabaseSession = async (session: { user?: any } | null | undefined) => {
       const sbUser = session?.user;
       if (!sbUser || !isMounted) return;
+
+      // A leftover Supabase session must never replace the account the player is really signed into.
+      // Sign in with Apple inside the iPhone app is verified by OUR server (it returns the real `apple_…` account and its
+      // token). An old Supabase "apple" session used to win on the next launch, swap the profile for another one and
+      // drop the player back as a guest.
+      try {
+        const provider = String(sbUser?.app_metadata?.provider || '');
+        let activeUser = '';
+        try {
+          activeUser = (localStorage.getItem('fatteshha_active_user') || '').trim();
+        } catch {
+          activeUser = '';
+        }
+        const derivedUsername = createQuickProfileFromSupabaseUser(sbUser).username;
+        const hasServerSession =
+          Boolean(activeUser) &&
+          !activeUser.startsWith('guest_') &&
+          activeUser !== derivedUsername &&
+          Boolean(getStoredAuthToken(activeUser));
+        if (hasServerSession || (provider === 'apple' && isNativeIOSApp())) {
+          if (provider === 'apple' && isNativeIOSApp()) {
+            void supabase?.auth.signOut({ scope: 'local' }).catch(() => undefined);
+          }
+          return;
+        }
+      } catch {
+        // If the check itself fails, fall through to the normal behaviour
+      }
 
       // 1. Immediately create & select quick profile so SplashScreen/AuthScreen route straight to HOME
       const quickProfile = createQuickProfileFromSupabaseUser(sbUser);

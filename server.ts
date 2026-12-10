@@ -189,6 +189,10 @@ interface UserRecord {
   unlockedCategories?: string[];
   unlockedAvatars?: string[];
   unlockedOnlineModes?: string[];
+  /** The one free speed-mode (التحدي الخاطف) game a new player gets has been used */
+  speedTrialUsed?: boolean;
+  /** One-time cleanup: speed mode used to be granted to everyone for free */
+  speedModeMigrated?: boolean;
   isVip?: boolean;
   seasonXp?: number;
   claimedSeasonTiers?: number[];
@@ -547,6 +551,13 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (!Array.isArray(user.unlockedCategories)) user.unlockedCategories = [];
   if (!Array.isArray(user.unlockedAvatars)) user.unlockedAvatars = [];
   if (!Array.isArray(user.unlockedOnlineModes)) user.unlockedOnlineModes = [];
+  // Speed mode used to be unlocked for everyone. It is now a paid mode (500 coins / promo code) with ONE free trial game,
+  // so the old free grant is removed once per account.
+  if (!user.speedModeMigrated) {
+    user.unlockedOnlineModes = user.unlockedOnlineModes.filter(m => m !== 'SPEED_REVEAL_20S');
+    user.speedModeMigrated = true;
+  }
+  if (typeof user.speedTrialUsed !== 'boolean') user.speedTrialUsed = false;
   if (typeof user.isVip !== 'boolean') user.isVip = false;
   if (typeof user.seasonXp !== 'number') user.seasonXp = user.xp || 0;
   if (!Array.isArray(user.claimedSeasonTiers)) user.claimedSeasonTiers = [];
@@ -1199,6 +1210,11 @@ function saveDatabase(state: DatabaseState): boolean {
 const ONLINE_PLAYER_COLORS = ['#0ea5e9', '#ec4899', '#10b981', '#f59e0b'] as const;
 
 interface ActiveRoom {
+  /** Created by the "ابحث عن لاعب" button: waits briefly for a real player, then a labelled bot joins */
+  isQuickMatch?: boolean;
+  /** A second human was found for a quick-match room; the waiting player must confirm (or it auto-starts) */
+  quickMatchPending?: boolean;
+  quickMatchFoundName?: string;
   code: string;
   roomName: string;
   hostId: string;
@@ -1473,6 +1489,56 @@ function scheduleAbandonedPlayingRoomCleanup(code: string, delayMs = RESTORED_PL
     broadcastPresenceUpdate();
   }, delayMs);
   timer.unref?.();
+}
+
+/** How long a player who dropped out of a running match may come back before their seat is freed. */
+const PLAYING_ROOM_RECONNECT_GRACE_MS = 90_000;
+const playingRoomDisconnectTimers = new Map<string, NodeJS.Timeout>();
+
+/**
+ * A player lost their connection in the middle of a match. Short drop (app in background, network blip): they get back
+ * in automatically within the grace period. Longer than that: they are removed from the match (same as leaving) so the
+ * table never stays "stuck" and the lobby never drags them back into a dead room.
+ */
+function schedulePlayingRoomDisconnectCleanup(code: string, playerId: string) {
+  const key = `${code}:${playerId}`;
+  const previous = playingRoomDisconnectTimers.get(key);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    playingRoomDisconnectTimers.delete(key);
+    const room = activeRooms[code];
+    if (!room || room.state !== 'PLAYING') return;
+    const player = room.players[playerId];
+    if (!player || player.connected) return;
+
+    const prevOrder = getOrderedActiveRoomPlayerIds(room);
+    const wasActiveTurn = room.activeTurnPlayerId === playerId;
+    delete room.players[playerId];
+    roomSockets[code]?.delete(playerId);
+    const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+    if (humans.length === 0) {
+      clearRoomBotTimers(code);
+      clearRoomSpeedTimer(code);
+      delete activeRooms[code];
+      delete roomSockets[code];
+    } else {
+      if (room.hostId === playerId) {
+        const nextHost = humans.find(p => p.connected) || humans[0];
+        room.hostId = nextHost.id;
+        Object.values(room.players).forEach(p => {
+          p.isHost = p.id === nextHost.id;
+        });
+      }
+      if (wasActiveTurn || room.gameMode === 'SPEED_REVEAL_20S') {
+        advanceSpeedTurnOnPlayerRemoval(room, playerId, prevOrder);
+      }
+      broadcastToRoom(code, { type: 'ROOM_UPDATED', payload: { room: sanitizeRoomForClient(room) } });
+    }
+    broadcastPublicRooms();
+    broadcastPresenceUpdate();
+  }, PLAYING_ROOM_RECONNECT_GRACE_MS);
+  timer.unref?.();
+  playingRoomDisconnectTimers.set(key, timer);
 }
 
 /** Starts the SPEED_REVEAL deadline ticker for an existing match without resetting its turn state. */
@@ -1789,7 +1855,21 @@ function userHasOnlineMode(user: UserRecord | undefined, mode: string): boolean 
   if (mode === 'WORD_RACE') return true;
   return Boolean(user && Array.isArray(user.unlockedOnlineModes) && user.unlockedOnlineModes.includes(mode));
 }
-const MODE_LOCKED_MESSAGE = 'مود التحدي الخاطف غير مفتوح لحسابك. افتحه من المتجر بالعملات.';
+/**
+ * Can this user start a game in `mode`? Owned modes always; otherwise a paid mode gets ONE free trial game per account.
+ * Consumes the trial when it is used (call it only when the room is really about to be created).
+ */
+function consumeOnlineModeAccess(user: UserRecord | undefined, mode: string): boolean {
+  if (!user) return false;
+  if (userHasOnlineMode(user, mode)) return true;
+  if (!user.speedTrialUsed) {
+    user.speedTrialUsed = true;
+    saveDatabase(db);
+    return true;
+  }
+  return false;
+}
+const MODE_LOCKED_MESSAGE = 'جربت مود التحدي الخاطف مرة مجانية. افتحه من المتجر بـ 500 عملة أو بكود.';
 
 const redeemCodeRateMap = new Map<string, number[]>();
 const friendActionRateMap = new Map<string, number[]>();
@@ -6695,7 +6775,7 @@ app.post('/api/rooms/create', (req, res) => {
   }
 
   const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
-  if (!userHasOnlineMode(verified.user, requestedMode)) {
+  if (!consumeOnlineModeAccess(verified.user, requestedMode)) {
     return res.status(403).json({ success: false, code: 'MODE_LOCKED', error: MODE_LOCKED_MESSAGE, message: MODE_LOCKED_MESSAGE });
   }
 
@@ -7604,6 +7684,80 @@ function claimWordInRoom(
   return true;
 }
 
+const QUICK_MATCH_BOT_DELAY_MS = 10_000;
+
+/** Start a quick-match room now (both humans confirmed, or the confirmation timed out). */
+function startQuickMatchRoom(room: ActiveRoom) {
+  room.quickMatchPending = false;
+  assignAuthoritativeBoardToRoom(room);
+  room.state = 'PLAYING';
+  room.startedAt = Date.now();
+  room.roundNumber = 1;
+  startSpeedModeForRoom(room);
+  const sanitized = sanitizeRoomForClient(room);
+  broadcastToRoom(room.code, { type: 'ROOM_UPDATED', payload: { room: sanitized } });
+  broadcastToRoom(room.code, { type: 'GAME_STARTED', payload: { room: sanitized } });
+  broadcastPublicRooms();
+}
+
+/** If the waiting player does not answer "تبي تلعب؟" within the delay, the game starts anyway so nobody is stuck. */
+function scheduleQuickMatchAutoStart(code: string) {
+  setTimeout(() => {
+    const room = activeRooms[code];
+    if (!room || !room.quickMatchPending || room.state !== 'WAITING') return;
+    const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+    if (humans.length < 2) {
+      room.quickMatchPending = false;
+      return;
+    }
+    startQuickMatchRoom(room);
+  }, QUICK_MATCH_BOT_DELAY_MS);
+}
+
+/** After the wait, a quick-match room that is still alone gets a clearly labelled robot rival and starts. */
+function scheduleQuickMatchBot(code: string) {
+  setTimeout(() => {
+    const room = activeRooms[code];
+    if (!room || !room.isQuickMatch || room.state !== 'WAITING') return;
+    const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+    if (humans.length !== 1 || Object.keys(room.players).length >= normalizeMaxPlayers(room.maxPlayers)) return;
+
+    const rivalNames = ['جاسم', 'ضاري', 'دلال', 'فهد', 'سارة'];
+    const rivalAvatars = [
+      '/assets/images/avatar_kuwaiti_girl_1794404783186.jpg',
+      '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
+      '/assets/images/login_kuwaiti_mascot_1794483388654.jpg'
+    ];
+    const botId = `bot_rival_${Date.now()}`;
+    room.players[botId] = {
+      id: botId,
+      username: 'kuwait_rival',
+      displayName: `🤖 روبوت ${rivalNames[Math.floor(Math.random() * rivalNames.length)]}`,
+      avatar: rivalAvatars[Math.floor(Math.random() * rivalAvatars.length)],
+      isHost: false,
+      score: 0,
+      totalScore: 0,
+      wordsFound: [],
+      streak: 0,
+      roundWins: 0,
+      color: assignRoomPlayerColor(room, botId),
+      isReady: true,
+      connected: true,
+      lastPing: Date.now()
+    };
+    assignAuthoritativeBoardToRoom(room);
+    room.state = 'PLAYING';
+    room.startedAt = Date.now();
+    room.roundNumber = 1;
+    startSpeedModeForRoom(room);
+    const sanitized = sanitizeRoomForClient(room);
+    broadcastToRoom(code, { type: 'ROOM_UPDATED', payload: { room: sanitized } });
+    broadcastToRoom(code, { type: 'GAME_STARTED', payload: { room: sanitized } });
+    scheduleBotRivalLoop(code, botId);
+    broadcastPublicRooms();
+  }, QUICK_MATCH_BOT_DELAY_MS);
+}
+
 function scheduleBotRivalLoop(code: string, botId: string) {
   clearRoomBotTimers(code);
   const timers: NodeJS.Timeout[] = [];
@@ -7742,7 +7896,7 @@ app.post('/api/rooms/add-rival', (req, res) => {
   room.players[botId] = {
     id: botId,
     username: 'kuwait_rival',
-    displayName: pickedName,
+    displayName: `🤖 ${pickedName}`,
     avatar: pickedAvatar,
     isHost: false,
     score: 0,
@@ -8494,7 +8648,7 @@ wss.on('connection', (ws, req) => {
           }
 
           const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
-          if (!userHasOnlineMode(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
+          if (!consumeOnlineModeAccess(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
             ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'MODE_LOCKED', message: MODE_LOCKED_MESSAGE } }));
             break;
           }
@@ -8630,10 +8784,14 @@ wss.on('connection', (ws, req) => {
           }
 
           const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
+          if (!consumeOnlineModeAccess(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
+            ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'MODE_LOCKED', message: MODE_LOCKED_MESSAGE } }));
+            break;
+          }
           const requestedStagesCount = normalizeStagesCount(stagesCount);
           const resolvedDifficulty = normalizeOnlineDifficulty(difficulty);
           const diffCfg = getOnlineDifficultyConfig(resolvedDifficulty);
-          const requestedMaxPlayers = normalizeMaxPlayers(maxPlayers);
+          const requestedMaxPlayers = 2; // quick match is always 1 v 1
 
           const preferredCat = categoryId || 'kuwait_heritage';
 
@@ -8691,7 +8849,20 @@ wss.on('connection', (ws, req) => {
             roomSockets[code].set(player.id, ws);
 
             const roomCapacity = normalizeMaxPlayers(matchedRoom.maxPlayers);
-            if (Object.keys(matchedRoom.players).length >= roomCapacity) {
+            if (Object.keys(matchedRoom.players).length >= roomCapacity && matchedRoom.isQuickMatch) {
+              // Found a player for someone who is waiting: ask the waiting player "تبي تلعب؟" before starting
+              matchedRoom.quickMatchPending = true;
+              matchedRoom.quickMatchFoundName = finalDisplayName;
+              ws.send(JSON.stringify({
+                type: 'ROOM_CREATED',
+                payload: { room: sanitizeRoomForClient(matchedRoom, player.id), isQuickMatchWaiting: true }
+              }));
+              broadcastToRoom(code, {
+                type: 'ROOM_UPDATED',
+                payload: { room: sanitizeRoomForClient(matchedRoom) }
+              });
+              scheduleQuickMatchAutoStart(code);
+            } else if (Object.keys(matchedRoom.players).length >= roomCapacity) {
               assignAuthoritativeBoardToRoom(matchedRoom);
               matchedRoom.state = 'PLAYING';
               matchedRoom.startedAt = Date.now();
@@ -8731,6 +8902,7 @@ wss.on('connection', (ws, req) => {
               roomName: (roomName || `غرفة ${player.displayName?.split(' ')[0] || 'أحمد'}`).trim(),
               hostId: player.id,
               isPublic: true,
+              isQuickMatch: true,
               isTestIsolatedRoom: Boolean(
                 !isHostedRenderOrCloudEnvironment() &&
                   process.env.NODE_ENV !== 'production' &&
@@ -8783,7 +8955,22 @@ wss.on('connection', (ws, req) => {
             }));
 
             broadcastPublicRooms();
+            scheduleQuickMatchBot(code);
           }
+          break;
+        }
+
+        case 'QUICK_MATCH_RESPOND': {
+          const { code, accept } = payload || {};
+          if (!verifySocketCaller(msg)) break;
+          const memberCheck = verifySocketRoomMember(code);
+          if (!memberCheck) break;
+          const { room, playerId } = memberCheck;
+          if (!room.isQuickMatch || !room.quickMatchPending || room.state !== 'WAITING' || room.hostId !== playerId) break;
+          if (accept) {
+            startQuickMatchRoom(room);
+          }
+          // Declining is the normal ROOM_LEAVE: the other player stays and gets a new search / robot.
           break;
         }
 
@@ -8815,7 +9002,7 @@ wss.on('connection', (ws, req) => {
           room.players[botId] = {
             id: botId,
             username: 'kuwait_rival',
-            displayName: pickedName,
+            displayName: `🤖 ${pickedName}`,
             avatar: pickedAvatar,
             isHost: false,
             score: 0,
@@ -8878,6 +9065,12 @@ wss.on('connection', (ws, req) => {
             }
             if (wasActiveTurn || room.gameMode === 'SPEED_REVEAL_20S') {
               advanceSpeedTurnOnPlayerRemoval(room, verifiedPlayerId, prevOrder);
+            }
+            if (room.isQuickMatch && room.state === 'WAITING') {
+              // The other player left before the game started: go back to searching (robot after the usual wait)
+              room.quickMatchPending = false;
+              room.quickMatchFoundName = undefined;
+              if (humanPlayers.length === 1) scheduleQuickMatchBot(room.code);
             }
             broadcastToRoom(room.code, {
               type: 'ROOM_UPDATED',
@@ -9500,6 +9693,9 @@ wss.on('connection', (ws, req) => {
           // An explicit leave (REST /api/rooms/leave or WS ROOM_LEAVE) still removes immediately.
           scheduleWaitingRoomRemoval(boundRoomCode, boundPlayerId);
           broadcastPublicRooms();
+        } else if (room.state === 'PLAYING') {
+          // Mid-match drop: allow a quick return, otherwise free the seat (no more stuck tables)
+          schedulePlayingRoomDisconnectCleanup(boundRoomCode, boundPlayerId);
         }
       }
       roomSockets[boundRoomCode]?.delete(boundPlayerId);

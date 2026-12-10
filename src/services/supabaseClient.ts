@@ -1200,21 +1200,8 @@ export async function signInWithAppleOAuth(): Promise<{
       };
     }
 
-    // Optional Supabase Auth session creation when Apple provider is enabled in Supabase
-    if (supabase && identityToken) {
-      try {
-        await Promise.race([
-          supabase.auth.signInWithIdToken({
-            provider: 'apple',
-            token: identityToken,
-            ...(rawNonce ? { nonce: rawNonce } : {})
-          }),
-          new Promise(resolve => setTimeout(resolve, 3000))
-        ]);
-      } catch {
-        // Ignore if Apple provider isn't enabled in Supabase; Express verifies the Apple JWKS JWT directly
-      }
-    }
+    // NOTE: no Supabase Auth session is created for the native iPhone Apple sign-in. Our own server verifies the Apple
+    // token and issues the real session; a second (Supabase) session used to override it after the app was restarted.
 
     try {
       const profile = await authenticateWithAppleAccount({

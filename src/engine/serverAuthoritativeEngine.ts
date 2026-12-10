@@ -409,13 +409,15 @@ export function evaluateServerUserAchievements(user: Record<string, any>): {
  * Extra codes can be added without a code change through env FATTESHHA_PROMO_CODES, e.g.
  * {"ramadan":{"coins":5000}}. Each code can be redeemed once per account.
  */
-const BUILTIN_PROMO_CODES: Record<string, { coins: number }> = {
+const BUILTIN_PROMO_CODES: Record<string, { coins?: number; unlockModes?: string[] }> = {
+  // Unlocks the paid speed mode (التحدي الخاطف) for the account
+  free: { unlockModes: ['SPEED_REVEAL_20S'] },
   ajm93: { coins: 20000 },
   '3my ajm93': { coins: 20000 }
 };
 
-export function getPromoCodes(): Record<string, { coins: number }> {
-  const codes: Record<string, { coins: number }> = { ...BUILTIN_PROMO_CODES };
+export function getPromoCodes(): Record<string, { coins?: number; unlockModes?: string[] }> {
+  const codes: Record<string, { coins?: number; unlockModes?: string[] }> = { ...BUILTIN_PROMO_CODES };
   try {
     const raw = typeof process !== 'undefined' ? process.env?.FATTESHHA_PROMO_CODES : undefined;
     if (raw) {
@@ -641,9 +643,23 @@ export function executeServerStoreAction(
       if (user.redeemedPromoCodes.includes(codeKey)) {
         return { ok: false, status: 409, error: 'استخدمت هذا الكود من قبل' };
       }
+      if (promo.unlockModes && promo.unlockModes.length > 0) {
+        user.unlockedOnlineModes = Array.isArray(user.unlockedOnlineModes) ? user.unlockedOnlineModes : [];
+        const already = promo.unlockModes.every(m => user.unlockedOnlineModes.includes(m));
+        if (already && !promo.coins) {
+          return { ok: false, status: 409, error: 'هذا المود مفتوح لديك بالفعل' };
+        }
+        for (const m of promo.unlockModes) {
+          if (!user.unlockedOnlineModes.includes(m)) user.unlockedOnlineModes.push(m);
+        }
+        user.redeemedPromoCodes.push(codeKey);
+        if (promo.coins) user.coins = (user.coins || 0) + promo.coins;
+        return { ok: true, status: 200, message: 'تم فتح مود التحدي الخاطف! 🎉', coinsDelta: promo.coins || 0 };
+      }
+      const coinsGain = promo.coins || 0;
       user.redeemedPromoCodes.push(codeKey);
-      user.coins = (user.coins || 0) + promo.coins;
-      return { ok: true, status: 200, message: `تم تفعيل الكود! أضيف ${promo.coins.toLocaleString('en-US')} عملة لرصيدك 🎉`, coinsDelta: promo.coins };
+      user.coins = (user.coins || 0) + coinsGain;
+      return { ok: true, status: 200, message: `تم تفعيل الكود! أضيف ${coinsGain.toLocaleString('en-US')} عملة لرصيدك 🎉`, coinsDelta: coinsGain };
     }
 
     case 'BUY_OR_EQUIP_BOARD_THEME': {

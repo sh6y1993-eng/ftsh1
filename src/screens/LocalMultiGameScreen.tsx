@@ -4,7 +4,6 @@ import { generateWordSearchGrid, GeneratedBoard, normalizeArabicWord } from '../
 import { CATEGORIES } from '../engine/gameCategories';
 import { GameBoard } from '../components/GameBoard';
 import { WordBank } from '../components/WordBank';
-import { KuwaitiCommentary } from '../components/KuwaitiCommentary';
 import { TVRemoteHint } from '../components/TVRemoteHint';
 import { ResultsModal } from './ResultsModal';
 import { Users, Play, RotateCcw, ArrowRight, Crown, Volume2, VolumeX, Zap } from 'lucide-react';
@@ -432,7 +431,6 @@ export const LocalMultiGameScreen: React.FC<LocalMultiGameScreenProps> = ({
         </div>
       )}
 
-      <KuwaitiCommentary message={kuwaitiMsg} type="praise" />
 
       {/* Target Word Bank */}
       <WordBank

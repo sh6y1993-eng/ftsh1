@@ -106,5 +106,42 @@ const notifSrc = read('src/components/NotificationsModal.tsx');
 check('Bell: shows real friend requests + room invites from the server, with accept / decline / join', notifSrc.includes('/api/friends/requests/accept') && notifSrc.includes('/api/friends/requests/decline') && notifSrc.includes('/api/friends/invites/dismiss') && notifSrc.includes('incomingRequests') && notifSrc.includes('pendingInvites'));
 check('Bell: no hard-coded fake notifications left on Home, and the bell has a count badge', !homeSrc.includes('تحديث التحليلات والرسوم البيانية') && !homeSrc.includes('مكافأة الدخول اليومي جاهزة') && homeSrc.includes('NotificationsModal') && homeSrc.includes('bell-badge'));
 
+
+const onlineSrc2 = read('src/screens/OnlineGameScreen.tsx');
+check('Online: toasts (word snatch, disconnect, commentary) float over the word bank instead of pushing the board down', onlineSrc2.includes('data-testid="toast-overlay"') && /toast-overlay"[\s\S]{0,200}?\{raceFlash && \(/.test(onlineSrc2) === false || onlineSrc2.indexOf('{raceFlash && (') > onlineSrc2.indexOf('data-testid="toast-overlay"'));
+check('Online: big player cards removed; compact players strip keeps score, effects and report / block', onlineSrc2.includes('data-testid="players-strip"') && !onlineSrc2.includes('لم تصد أي كلمة بعد') && !onlineSrc2.includes('صدت:') && onlineSrc2.includes('الإبلاغ عن اللاعب') && onlineSrc2.includes('handleBlockOpponent(p.username, p.displayName)'));
+check('Online speed mode: turn banner shows whose turn it is with a small 20s counter', onlineSrc2.includes('data-testid="turn-timer"') && onlineSrc2.includes('دورك الآن'));
+check('Online: turn indicator keeps the same height (progress bar always rendered)', onlineSrc2.includes("activeId ? '' : 'invisible'"));
+
+
+const lobbySrcQM = read('src/screens/OnlineLobbyScreen.tsx');
+const serverSrcQM = read('server.ts');
+check('Find-a-player: entry button sends QUICK_MATCH (1v1, 10 stages) and the waiting room explains the search', lobbySrcQM.includes('data-testid="find-player-button"') && lobbySrcQM.includes("type: 'QUICK_MATCH'") && lobbySrcQM.includes('maxPlayers: 2') && lobbySrcQM.includes('data-testid="quick-match-searching"'));
+check('Find-a-player: server waits 10 s for a real player, then adds a clearly labelled robot and starts', serverSrcQM.includes('QUICK_MATCH_BOT_DELAY_MS = 10_000') && serverSrcQM.includes('function scheduleQuickMatchBot') && serverSrcQM.includes('🤖 روبوت') && /case 'QUICK_MATCH'[\s\S]{0,16000}scheduleQuickMatchBot\(code\)/.test(serverSrcQM));
+check('Find-a-player: every robot rival carries the 🤖 label', (serverSrcQM.match(/displayName: `🤖 \$\{pickedName\}`/g) || []).length === 2);
+check('Find-a-player: robot only joins a still-waiting quick-match room with exactly one human', /function scheduleQuickMatchBot[\s\S]{0,700}humans\.length !== 1/.test(serverSrcQM) && serverSrcQM.includes("room.state !== 'WAITING'"));
+
+
+check('Find-a-player: when a player is found, the waiting player is asked "تبي تلعب؟" (ابدأ / اطلع) and the finder sees a waiting note', lobbySrcQM.includes('data-testid="quick-match-found"') && lobbySrcQM.includes('data-testid="quick-match-accept"') && lobbySrcQM.includes('data-testid="quick-match-decline"') && lobbySrcQM.includes('data-testid="quick-match-found-wait"') && lobbySrcQM.includes("type: 'QUICK_MATCH_RESPOND'"));
+check('Find-a-player: server holds the start until the waiting player accepts, auto-starts after 10 s, and re-searches (robot) if they leave', serverSrcQM.includes('quickMatchPending = true') && serverSrcQM.includes('function scheduleQuickMatchAutoStart') && serverSrcQM.includes("case 'QUICK_MATCH_RESPOND'") && /case 'ROOM_LEAVE'[\s\S]{0,4000}scheduleQuickMatchBot\(room\.code\)/.test(serverSrcQM));
+check('Find-a-player: only the host of a pending quick-match room can accept', /case 'QUICK_MATCH_RESPOND'[\s\S]{0,700}room\.hostId !== playerId\) break/.test(serverSrcQM));
+
+
+const onlineSrcLeave = read('src/screens/OnlineGameScreen.tsx');
+check('Online: the header "مغادرة" button really leaves the room on the server (waits for it) before going to the lobby', onlineSrcLeave.includes('data-testid="leave-online-room"') && /data-testid="leave-online-room"/.test(onlineSrcLeave) && onlineSrcLeave.includes('exitFinishedMatch();') && !/sounds\.playTap\(\);\s*onExit\(\);/.test(onlineSrcLeave) && onlineSrcLeave.includes("fetch('/api/rooms/leave'") && onlineSrcLeave.includes('Promise.race'));
+check('Online: leaving is not limited to finished matches any more', !onlineSrcLeave.includes("current.state === 'FINISHED' || current.seriesCompleted)) {"));
+
+
+const serverSrcDc = read('server.ts');
+check('Rooms: a player who drops mid-match can come back within 90 s, then the seat is freed (no stuck tables)', serverSrcDc.includes('PLAYING_ROOM_RECONNECT_GRACE_MS = 90_000') && serverSrcDc.includes('function schedulePlayingRoomDisconnectCleanup') && /ws\.on\('close'[\s\S]{0,2500}schedulePlayingRoomDisconnectCleanup\(boundRoomCode, boundPlayerId\)/.test(serverSrcDc) && /function schedulePlayingRoomDisconnectCleanup[\s\S]{0,900}player\.connected\) return/.test(serverSrcDc));
+
+check('Online: pressing مغادرة sends ROOM_LEAVE over the socket immediately, plus REST as a safety net', /exitFinishedMatch = useCallback[\s\S]{0,1500}type: 'ROOM_LEAVE'[\s\S]{0,900}fetch\('\/api\/rooms\/leave'/.test(onlineSrcLeave));
+
+
+const appSrcAu = read('src/App.tsx');
+const sbSrcAu = read('src/services/supabaseClient.ts');
+check('Apple sign-in (iPhone): no second Supabase session is created next to the server session', !/signInWithIdToken\(/.test(sbSrcAu.slice(sbSrcAu.indexOf('export async function signInWithAppleOAuth'), sbSrcAu.indexOf('export async function authenticateWithAppleAccount'))));
+check('Apple sign-in: a leftover Supabase session never replaces the account that has a real server session (and old Apple sessions are signed out)', appSrcAu.includes('hasServerSession') && appSrcAu.includes("provider === 'apple' && isNativeIOSApp()") && appSrcAu.includes("signOut({ scope: 'local' })"));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

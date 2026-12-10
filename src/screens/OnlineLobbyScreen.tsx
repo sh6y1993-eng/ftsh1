@@ -100,7 +100,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [isPublicRoom, setIsPublicRoom] = useState<boolean>(false); // false = خاصة (selected in screenshot), true = عامة
   const [selectedGameMode, setSelectedGameMode] = useState<OnlineGameModeId>('WORD_RACE');
   const [showStoreModal, setShowStoreModal] = useState<boolean>(false);
-  const isSpeedModeUnlocked = (user?.unlockedOnlineModes || []).includes('SPEED_REVEAL_20S');
+  const speedModeOwned = (user?.unlockedOnlineModes || []).includes('SPEED_REVEAL_20S');
+  // A new player gets ONE free speed-mode game; after that it must be bought (500 coins) or unlocked with a code
+  const speedTrialAvailable = !speedModeOwned && !user?.speedTrialUsed;
+  const isSpeedModeUnlocked = speedModeOwned || speedTrialAvailable;
 
   // Entry Screen Quick Room Code Input & Join Room 5-Character Boxes State
   const [entryRoomCode, setEntryRoomCode] = useState<string>('');
@@ -465,6 +468,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             return;
           }
           const errCode = String(payload?.code || '');
+          if (errCode === 'MODE_LOCKED' && user) {
+            // The server says speed mode is not owned (e.g. a stale cached profile): fix the local view so the store lets the player buy it
+            onUpdateUser?.({
+              ...user,
+              unlockedOnlineModes: (user.unlockedOnlineModes || []).filter(m => m !== 'SPEED_REVEAL_20S'),
+              speedTrialUsed: true
+            });
+            setSelectedGameMode('WORD_RACE');
+          }
           const isAuthWsError = errCode === 'UNAUTHORIZED' || errCode === 'FORBIDDEN_USER_SPOOF';
           if (isAuthWsError) {
             clearStoredAuthToken(getVerifiedSessionAuth().username);
@@ -776,6 +788,54 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     } catch {
       return null;
     }
+  };
+
+  // "ابحث عن لاعب": the server pairs this player with another one who is searching; if nobody shows up within ~10 s a
+  // clearly labelled robot (🤖) joins so the game never waits forever.
+  const handleQuickMatchSearch = async () => {
+    if (isSubmitting) return;
+    sounds.playTap();
+    setErrorMsg('');
+    setIsSubmitting(true);
+    const verified = await ensureVerifiedOnlineSession();
+    const currentPlayer = getPlayerPayload(verified.username);
+    setIsQuickMatchWaiting(true);
+    const socket = getWebSocket(verified);
+    const sendSearch = () => {
+      try {
+        socket.send(
+          JSON.stringify({
+            type: 'QUICK_MATCH',
+            authToken: verified.token || undefined,
+            payload: {
+              player: currentPlayer,
+              categoryId: selectedCategory,
+              stagesCount: 10,
+              difficulty: 'MEDIUM',
+              maxPlayers: 2,
+              gameMode: 'WORD_RACE'
+            }
+          })
+        );
+      } catch {
+        setIsSubmitting(false);
+        setIsQuickMatchWaiting(false);
+        setErrorMsg('تعذر بدء البحث، تأكد من الاتصال وحاول مرة أخرى');
+      }
+    };
+    if (socket.readyState === WebSocket.OPEN) {
+      sendSearch();
+    } else {
+      socket.addEventListener('open', sendSearch, { once: true });
+    }
+    // If the server never answers (offline / blocked), stop the spinner and say so
+    setTimeout(() => {
+      if (!activeRoomRef.current) {
+        setIsSubmitting(false);
+        setIsQuickMatchWaiting(false);
+        setErrorMsg('تعذر الوصول إلى السيرفر الآن. حاول مرة أخرى');
+      }
+    }, 8000);
   };
 
   // Create Room action with instant visual feedback, server sync, and infallible client-side fallback (for Netlify/Vercel static hosting)
@@ -1277,6 +1337,22 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       setCodeChars(next);
       const focusIdx = Math.min(4, pasted.length);
       codeInputsRef.current[focusIdx]?.focus();
+    }
+  };
+
+  const handleQuickMatchAccept = () => {
+    if (!activeRoom) return;
+    sounds.playTap();
+    try {
+      wsRef.current?.send(
+        JSON.stringify({
+          type: 'QUICK_MATCH_RESPOND',
+          authToken: getVerifiedSessionAuth().token || undefined,
+          payload: { code: activeRoom.code, accept: true }
+        })
+      );
+    } catch {
+      // The server auto-starts after a few seconds anyway
     }
   };
 
@@ -2028,6 +2104,53 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           )}
 
+          {activeRoom?.quickMatchPending && (
+            isHost ? (
+              <div
+                data-testid="quick-match-found"
+                className="p-3.5 rounded-2xl bg-emerald-500/15 border-2 border-emerald-400/60 text-emerald-100 text-center space-y-2.5"
+              >
+                <div className="text-sm font-black">
+                  🎮 لقينا لاعب: {activeRoom.quickMatchFoundName || 'لاعب'} — تبي تلعب؟
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="quick-match-accept"
+                    onClick={handleQuickMatchAccept}
+                    className="flex-1 py-2.5 rounded-full bg-lime-400 text-slate-950 font-black text-sm cursor-pointer active:scale-95"
+                  >
+                    ابدأ
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="quick-match-decline"
+                    onClick={() => void handleLeaveWaitingRoom()}
+                    className="flex-1 py-2.5 rounded-full bg-slate-800 border border-slate-600 text-slate-200 font-black text-sm cursor-pointer active:scale-95"
+                  >
+                    اطلع
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                data-testid="quick-match-found-wait"
+                className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-100 text-xs font-bold text-center animate-pulse"
+              >
+                ✅ لقينا لاعب! بانتظار تأكيده…
+              </div>
+            )
+          )}
+
+          {isQuickMatchWaiting && !activeRoom?.quickMatchPending && orderedPlayers.length < 2 && (
+            <div
+              data-testid="quick-match-searching"
+              className="p-3 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-100 text-xs font-bold text-center animate-pulse"
+            >
+              🔍 نبحث لك عن لاعب... إذا ما لقينا أحد خلال ثواني ينضم روبوت 🤖 وتبدأ اللعبة تلقائياً.
+            </div>
+          )}
+
           {/* 4. ACTION BUTTONS */}
           <div className="space-y-3 pt-1">
             {isHost ? (
@@ -2385,6 +2508,23 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   {openPublicRoomsCount}
                 </span>
               )}
+            </button>
+
+            {/* Find a player: pairs with another searching player, or a labelled robot after ~10 s */}
+            <button
+              type="button"
+              data-testid="find-player-button"
+              onClick={() => void handleQuickMatchSearch()}
+              disabled={isSubmitting}
+              className="w-full h-[60px] sm:h-[64px] rounded-full relative flex items-center justify-center gap-2 px-6 text-white font-black text-[20px] sm:text-[22px] hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-70 disabled:cursor-wait"
+              style={{
+                background: 'linear-gradient(180deg, #0e7490 0%, #0b5e75 55%, #084c5f 100%)',
+                border: '1.5px solid rgba(103, 232, 249, 0.55)',
+                boxShadow: 'inset 0 1px 2px rgba(255, 255, 255, 0.2), 0 8px 22px rgba(0, 0, 0, 0.45)'
+              }}
+            >
+              <span>🎯</span>
+              <span>{isSubmitting ? 'جارٍ البحث…' : 'ابحث عن لاعب'}</span>
             </button>
 
             {/* 3. Real Room Code Input Field + Lime Circular Arrow Submit Button */}
@@ -3163,7 +3303,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         ) : (
                           isSpeedModeUnlocked ? (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black shrink-0">
-                              مفتوح ✓
+                              {speedTrialAvailable ? 'تجربة مجانية 🎁' : 'مفتوح ✓'}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[10px] font-black shrink-0">
