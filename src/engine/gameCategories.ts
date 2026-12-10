@@ -18,6 +18,7 @@ import type {
   PlayerProfile
 } from '../types/game.ts';
 import { normalizeArabicWord } from './wordSearch.ts';
+import { EXTRA_CATEGORY_WORDS } from './extraWordPools.ts';
 
 export interface OnlineDifficultyConfig {
   id: OnlineDifficulty;
@@ -490,7 +491,7 @@ export function getLevelConfig(categoryId: string, levelNumber: number): LevelIn
   const title = categoryData.titles[levelIdx] || `مرحلة ${safeLevel}`;
 
   const { gridSize, wordCount } = getLevelShape(safeLevel);
-  const basePool = deduplicateWordPool(categoryData.pool);
+  const basePool = deduplicateWordPool([...categoryData.pool, ...(EXTRA_CATEGORY_WORDS[categoryId] || [])]);
   const catSeedBase = categoryId
     .split('')
     .reduce((acc, ch, idx) => acc + ch.charCodeAt(0) * (idx + 7), 0);
@@ -589,7 +590,7 @@ export function getRandomCategoryWords(
   excludeWords: string[] = []
 ): string[] {
   const categoryData = CATEGORY_WORD_POOLS[categoryId] || CATEGORY_WORD_POOLS.kuwait_heritage;
-  const candidates = deduplicateWordPool(categoryData.pool);
+  const candidates = deduplicateWordPool([...categoryData.pool, ...(EXTRA_CATEGORY_WORDS[categoryId] || [])]);
 
   const shuffleInPlace = (list: string[]) => {
     const copy = [...list];
