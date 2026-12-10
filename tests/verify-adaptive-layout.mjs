@@ -135,5 +135,7 @@ check('Online: leaving is not limited to finished matches any more', !onlineSrcL
 const serverSrcDc = read('server.ts');
 check('Rooms: a player who drops mid-match can come back within 90 s, then the seat is freed (no stuck tables)', serverSrcDc.includes('PLAYING_ROOM_RECONNECT_GRACE_MS = 90_000') && serverSrcDc.includes('function schedulePlayingRoomDisconnectCleanup') && /ws\.on\('close'[\s\S]{0,2500}schedulePlayingRoomDisconnectCleanup\(boundRoomCode, boundPlayerId\)/.test(serverSrcDc) && /function schedulePlayingRoomDisconnectCleanup[\s\S]{0,900}player\.connected\) return/.test(serverSrcDc));
 
+check('Online: pressing مغادرة sends ROOM_LEAVE over the socket immediately, plus REST as a safety net', /exitFinishedMatch = useCallback[\s\S]{0,1500}type: 'ROOM_LEAVE'[\s\S]{0,900}fetch\('\/api\/rooms\/leave'/.test(onlineSrcLeave));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

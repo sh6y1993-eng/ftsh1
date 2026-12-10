@@ -2422,6 +2422,21 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     }
     try {
       const token = getWsAuthToken();
+      // 1) Tell the server through the live socket the instant the button is pressed
+      try {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(
+            JSON.stringify({
+              type: 'ROOM_LEAVE',
+              authToken: token || undefined,
+              payload: { code: current.code, playerId }
+            })
+          );
+        }
+      } catch {
+        // The REST call below is the safety net
+      }
+      // 2) Same message over REST as a safety net (works even if the socket is half-dead)
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
@@ -2438,7 +2453,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     } catch {
       finish();
     }
-  }, [onExit, playerId, currentUser?.username, getWsAuthToken]);
+  }, [onExit, playerId, currentUser?.username, getWsAuthToken, socket]);
 
   // One-Click Rematch without changing category (WS primary + instant REST/MQTT fallback so it never hangs)
   const handleInstantRematch = () => {
