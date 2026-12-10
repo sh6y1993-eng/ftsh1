@@ -10,7 +10,9 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { startDeviceClassTracking } from './utils/deviceClass.ts';
+import { applyBigText, isBigTextEnabled } from './utils/bigText.ts';
 
 startDeviceClassTracking();
+applyBigText(isBigTextEnabled());
 
 createRoot(document.getElementById('root')!).render(<App />);

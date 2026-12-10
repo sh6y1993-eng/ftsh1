@@ -211,6 +211,19 @@ html.eye-comfort-active .safe-screen {
 }
 @supports (width: 1cqw) {
   .letter-grid-boost [data-cell-row] {
+/* وضع الخط الكبير (كبار السن / التلفزيون): كل النصوص المبنية على rem تكبر 25%،
+   وحروف الشبكة تملأ مربعها بالكامل. FitToScreen يصغّر الصفحة تلقائياً إن زادت عن الشاشة. */
+html.big-text {
+  font-size: 125%;
+}
+html.big-text .letter-grid {
+  container-type: inline-size;
+}
+html.big-text .letter-grid [data-cell-row] {
+  font-weight: 900;
+}
+@supports (width: 1cqw) {
+  html.big-text .letter-grid:not(.letter-grid-magnified) [data-cell-row] {
     font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.95) !important;
   }
 }

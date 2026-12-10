@@ -164,6 +164,12 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     /data-cell-row=\{rIdx\}/.test(gb) && /isMagnified \? 'letter-grid-magnified p-1 sm:p-2'/.test(gb));
   check('Grids bigger than 8x8 keep large letters (letter-grid-boost, layout untouched)',
     /gridSize > 8 \? 'letter-grid-boost p-2 sm:p-4'/.test(gb) && /\.letter-grid-boost \[data-cell-row\]/.test(css));
+  {
+    const bt = read('src/utils/bigText.ts');
+    const st = read('src/screens/SettingsScreen.tsx');
+    check('Big-text mode: persisted toggle in settings applies html.big-text, enlarging text and grid letters',
+      /big-text/.test(bt) && /big-text-toggle/.test(st) && /html\.big-text \.letter-grid/.test(css) && /html\.big-text \{\s*font-size: 125%/.test(css));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
