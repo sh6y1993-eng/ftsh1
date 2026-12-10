@@ -790,6 +790,54 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     }
   };
 
+  // "ابحث عن لاعب": the server pairs this player with another one who is searching; if nobody shows up within ~10 s a
+  // clearly labelled robot (🤖) joins so the game never waits forever.
+  const handleQuickMatchSearch = async () => {
+    if (isSubmitting) return;
+    sounds.playTap();
+    setErrorMsg('');
+    setIsSubmitting(true);
+    const verified = await ensureVerifiedOnlineSession();
+    const currentPlayer = getPlayerPayload(verified.username);
+    setIsQuickMatchWaiting(true);
+    const socket = getWebSocket(verified);
+    const sendSearch = () => {
+      try {
+        socket.send(
+          JSON.stringify({
+            type: 'QUICK_MATCH',
+            authToken: verified.token || undefined,
+            payload: {
+              player: currentPlayer,
+              categoryId: selectedCategory,
+              stagesCount: 10,
+              difficulty: 'MEDIUM',
+              maxPlayers: 2,
+              gameMode: 'WORD_RACE'
+            }
+          })
+        );
+      } catch {
+        setIsSubmitting(false);
+        setIsQuickMatchWaiting(false);
+        setErrorMsg('تعذر بدء البحث، تأكد من الاتصال وحاول مرة أخرى');
+      }
+    };
+    if (socket.readyState === WebSocket.OPEN) {
+      sendSearch();
+    } else {
+      socket.addEventListener('open', sendSearch, { once: true });
+    }
+    // If the server never answers (offline / blocked), stop the spinner and say so
+    setTimeout(() => {
+      if (!activeRoomRef.current) {
+        setIsSubmitting(false);
+        setIsQuickMatchWaiting(false);
+        setErrorMsg('تعذر الوصول إلى السيرفر الآن. حاول مرة أخرى');
+      }
+    }, 8000);
+  };
+
   // Create Room action with instant visual feedback, server sync, and infallible client-side fallback (for Netlify/Vercel static hosting)
   const handleCreateRoomSubmit = async () => {
     if (isSubmitting) return;
@@ -2040,6 +2088,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           )}
 
+          {isQuickMatchWaiting && orderedPlayers.length < 2 && (
+            <div
+              data-testid="quick-match-searching"
+              className="p-3 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-100 text-xs font-bold text-center animate-pulse"
+            >
+              🔍 نبحث لك عن لاعب... إذا ما لقينا أحد خلال ثواني ينضم روبوت 🤖 وتبدأ اللعبة تلقائياً.
+            </div>
+          )}
+
           {/* 4. ACTION BUTTONS */}
           <div className="space-y-3 pt-1">
             {isHost ? (
@@ -2397,6 +2454,23 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                   {openPublicRoomsCount}
                 </span>
               )}
+            </button>
+
+            {/* Find a player: pairs with another searching player, or a labelled robot after ~10 s */}
+            <button
+              type="button"
+              data-testid="find-player-button"
+              onClick={() => void handleQuickMatchSearch()}
+              disabled={isSubmitting}
+              className="w-full h-[60px] sm:h-[64px] rounded-full relative flex items-center justify-center gap-2 px-6 text-white font-black text-[20px] sm:text-[22px] hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-70 disabled:cursor-wait"
+              style={{
+                background: 'linear-gradient(180deg, #0e7490 0%, #0b5e75 55%, #084c5f 100%)',
+                border: '1.5px solid rgba(103, 232, 249, 0.55)',
+                boxShadow: 'inset 0 1px 2px rgba(255, 255, 255, 0.2), 0 8px 22px rgba(0, 0, 0, 0.45)'
+              }}
+            >
+              <span>🎯</span>
+              <span>{isSubmitting ? 'جارٍ البحث…' : 'ابحث عن لاعب'}</span>
             </button>
 
             {/* 3. Real Room Code Input Field + Lime Circular Arrow Submit Button */}

@@ -113,5 +113,13 @@ check('Online: big player cards removed; compact players strip keeps score, effe
 check('Online speed mode: turn banner shows whose turn it is with a small 20s counter', onlineSrc2.includes('data-testid="turn-timer"') && onlineSrc2.includes('دورك الآن'));
 check('Online: turn indicator keeps the same height (progress bar always rendered)', onlineSrc2.includes("activeId ? '' : 'invisible'"));
 
+
+const lobbySrcQM = read('src/screens/OnlineLobbyScreen.tsx');
+const serverSrcQM = read('server.ts');
+check('Find-a-player: entry button sends QUICK_MATCH (1v1, 10 stages) and the waiting room explains the search', lobbySrcQM.includes('data-testid="find-player-button"') && lobbySrcQM.includes("type: 'QUICK_MATCH'") && lobbySrcQM.includes('maxPlayers: 2') && lobbySrcQM.includes('data-testid="quick-match-searching"'));
+check('Find-a-player: server waits 10 s for a real player, then adds a clearly labelled robot and starts', serverSrcQM.includes('QUICK_MATCH_BOT_DELAY_MS = 10_000') && serverSrcQM.includes('function scheduleQuickMatchBot') && serverSrcQM.includes('🤖 روبوت') && /case 'QUICK_MATCH'[\s\S]{0,16000}scheduleQuickMatchBot\(code\)/.test(serverSrcQM));
+check('Find-a-player: every robot rival carries the 🤖 label', (serverSrcQM.match(/displayName: `🤖 \$\{pickedName\}`/g) || []).length === 2);
+check('Find-a-player: robot only joins a still-waiting quick-match room with exactly one human', /function scheduleQuickMatchBot[\s\S]{0,700}humans\.length !== 1/.test(serverSrcQM) && serverSrcQM.includes("room.state !== 'WAITING'"));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

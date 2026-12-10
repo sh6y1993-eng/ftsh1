@@ -1210,6 +1210,8 @@ function saveDatabase(state: DatabaseState): boolean {
 const ONLINE_PLAYER_COLORS = ['#0ea5e9', '#ec4899', '#10b981', '#f59e0b'] as const;
 
 interface ActiveRoom {
+  /** Created by the "ابحث عن لاعب" button: waits briefly for a real player, then a labelled bot joins */
+  isQuickMatch?: boolean;
   code: string;
   roomName: string;
   hostId: string;
@@ -7629,6 +7631,52 @@ function claimWordInRoom(
   return true;
 }
 
+const QUICK_MATCH_BOT_DELAY_MS = 10_000;
+
+/** After the wait, a quick-match room that is still alone gets a clearly labelled robot rival and starts. */
+function scheduleQuickMatchBot(code: string) {
+  setTimeout(() => {
+    const room = activeRooms[code];
+    if (!room || !room.isQuickMatch || room.state !== 'WAITING') return;
+    const humans = Object.values(room.players).filter(p => !isBotPlayerId(p.id));
+    if (humans.length !== 1 || Object.keys(room.players).length >= normalizeMaxPlayers(room.maxPlayers)) return;
+
+    const rivalNames = ['جاسم', 'ضاري', 'دلال', 'فهد', 'سارة'];
+    const rivalAvatars = [
+      '/assets/images/avatar_kuwaiti_girl_1794404783186.jpg',
+      '/assets/images/avatar_kuwaiti_boy_1794404782928.jpg',
+      '/assets/images/login_kuwaiti_mascot_1794483388654.jpg'
+    ];
+    const botId = `bot_rival_${Date.now()}`;
+    room.players[botId] = {
+      id: botId,
+      username: 'kuwait_rival',
+      displayName: `🤖 روبوت ${rivalNames[Math.floor(Math.random() * rivalNames.length)]}`,
+      avatar: rivalAvatars[Math.floor(Math.random() * rivalAvatars.length)],
+      isHost: false,
+      score: 0,
+      totalScore: 0,
+      wordsFound: [],
+      streak: 0,
+      roundWins: 0,
+      color: assignRoomPlayerColor(room, botId),
+      isReady: true,
+      connected: true,
+      lastPing: Date.now()
+    };
+    assignAuthoritativeBoardToRoom(room);
+    room.state = 'PLAYING';
+    room.startedAt = Date.now();
+    room.roundNumber = 1;
+    startSpeedModeForRoom(room);
+    const sanitized = sanitizeRoomForClient(room);
+    broadcastToRoom(code, { type: 'ROOM_UPDATED', payload: { room: sanitized } });
+    broadcastToRoom(code, { type: 'GAME_STARTED', payload: { room: sanitized } });
+    scheduleBotRivalLoop(code, botId);
+    broadcastPublicRooms();
+  }, QUICK_MATCH_BOT_DELAY_MS);
+}
+
 function scheduleBotRivalLoop(code: string, botId: string) {
   clearRoomBotTimers(code);
   const timers: NodeJS.Timeout[] = [];
@@ -7767,7 +7815,7 @@ app.post('/api/rooms/add-rival', (req, res) => {
   room.players[botId] = {
     id: botId,
     username: 'kuwait_rival',
-    displayName: pickedName,
+    displayName: `🤖 ${pickedName}`,
     avatar: pickedAvatar,
     isHost: false,
     score: 0,
@@ -8662,7 +8710,7 @@ wss.on('connection', (ws, req) => {
           const requestedStagesCount = normalizeStagesCount(stagesCount);
           const resolvedDifficulty = normalizeOnlineDifficulty(difficulty);
           const diffCfg = getOnlineDifficultyConfig(resolvedDifficulty);
-          const requestedMaxPlayers = normalizeMaxPlayers(maxPlayers);
+          const requestedMaxPlayers = 2; // quick match is always 1 v 1
 
           const preferredCat = categoryId || 'kuwait_heritage';
 
@@ -8760,6 +8808,7 @@ wss.on('connection', (ws, req) => {
               roomName: (roomName || `غرفة ${player.displayName?.split(' ')[0] || 'أحمد'}`).trim(),
               hostId: player.id,
               isPublic: true,
+              isQuickMatch: true,
               isTestIsolatedRoom: Boolean(
                 !isHostedRenderOrCloudEnvironment() &&
                   process.env.NODE_ENV !== 'production' &&
@@ -8812,6 +8861,7 @@ wss.on('connection', (ws, req) => {
             }));
 
             broadcastPublicRooms();
+            scheduleQuickMatchBot(code);
           }
           break;
         }
@@ -8844,7 +8894,7 @@ wss.on('connection', (ws, req) => {
           room.players[botId] = {
             id: botId,
             username: 'kuwait_rival',
-            displayName: pickedName,
+            displayName: `🤖 ${pickedName}`,
             avatar: pickedAvatar,
             isHost: false,
             score: 0,
