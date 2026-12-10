@@ -2940,20 +2940,22 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
                         )}
                       </div>
                     </div>
-                    {(p.streak || 0) >= 2 && (
-                      <span
-                        className="inline-flex items-center gap-0.5 text-[10px] font-black animate-bounce mt-0.5"
-                        style={{ color: seatColor }}
-                      >
-                        <Flame className="w-3 h-3 fill-current" />
-                        <span>كومبو x{p.streak}</span>
-                      </span>
-                    )}
+                    <div className="h-4 mt-0.5">
+                      {(p.streak || 0) >= 2 && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] font-black animate-bounce"
+                          style={{ color: seatColor }}
+                        >
+                          <Flame className="w-3 h-3 fill-current" />
+                          <span>كومبو x{p.streak}</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {/* Captured Words Chips */}
-                <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-1.5 flex-wrap min-h-[26px]">
+                <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-1.5 flex-nowrap overflow-x-auto h-[26px]" data-testid="player-words-row">
                   <span className="text-[10px] font-bold text-slate-400">
                     {isMe ? 'كلماتك:' : `كلمات ${p.displayName}:`}
                   </span>
@@ -2965,7 +2967,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
                     pWordsList.map(w => (
                       <span
                         key={w}
-                        className="px-2 py-0.5 rounded-full border text-[10px] font-black"
+                        className="px-2 py-0.5 rounded-full border text-[10px] font-black shrink-0 whitespace-nowrap"
                         style={{
                           backgroundColor: `${seatColor}30`,
                           borderColor: seatColor,
@@ -3018,10 +3020,13 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
         </div>
       </div>
 
+      {/* Toasts float OVER the word bank (absolute) so an opponent's answer never pushes the board down */}
+      <div className="relative">
+        <div className="absolute inset-x-1 top-0 z-30 flex flex-col gap-1.5 pointer-events-none" data-testid="toast-overlay">
       {/* Live Word Snatch Flash Toast */}
       {raceFlash && (
         <div
-          className={`p-3 rounded-2xl border-2 text-center shadow-lg transition-all animate-bounce ${
+          className={`p-3 rounded-2xl border-2 text-center shadow-lg transition-all animate-bounce backdrop-blur-md ${
             raceFlash.isMine
               ? 'bg-sky-500/20 border-sky-400 text-white'
               : 'bg-pink-500/20 border-pink-400 text-white'
@@ -3042,6 +3047,7 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
       {/* Kuwaiti Commentary / Reaction Live Feed */}
       <KuwaitiCommentary message={kuwaitiMsg} type={commentType} />
 
+        </div>
       {/* Target Word Bank with Ownership Badges & Blind-Words Card Support */}
       <WordBank
         wordPlacements={room.wordPlacements}
@@ -3054,6 +3060,8 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
         maskUnfoundWords={myBlindWordsSeconds > 0}
         maskedSeconds={myBlindWordsSeconds}
       />
+
+      </div>
 
       {/* Online Battle Action Cards Bar (كروت التأثير على الخصم والدفاع - تُشترى بالعملات) */}
       <div
@@ -3147,8 +3155,8 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
             <div className="text-base leading-tight">
               {!activeId ? '⏳ بانتظار بدء الدور…' : mine ? `🟢 دورك الآن — ${rem}ث` : `⏳ دور ${activeName} — ${rem}ث`}
             </div>
-            {activeId && (
-              <div className="mt-1.5 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            {(
+              <div className={`mt-1.5 h-1.5 rounded-full bg-slate-800 overflow-hidden ${activeId ? '' : 'invisible'}`}>
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${mine ? (rem <= 5 ? 'bg-rose-400' : 'bg-emerald-300') : 'bg-slate-500'}`}
                   style={{ width: `${Math.max(0, Math.min(100, (rem / 20) * 100))}%` }}

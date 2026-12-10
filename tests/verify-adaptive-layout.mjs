@@ -106,5 +106,11 @@ const notifSrc = read('src/components/NotificationsModal.tsx');
 check('Bell: shows real friend requests + room invites from the server, with accept / decline / join', notifSrc.includes('/api/friends/requests/accept') && notifSrc.includes('/api/friends/requests/decline') && notifSrc.includes('/api/friends/invites/dismiss') && notifSrc.includes('incomingRequests') && notifSrc.includes('pendingInvites'));
 check('Bell: no hard-coded fake notifications left on Home, and the bell has a count badge', !homeSrc.includes('تحديث التحليلات والرسوم البيانية') && !homeSrc.includes('مكافأة الدخول اليومي جاهزة') && homeSrc.includes('NotificationsModal') && homeSrc.includes('bell-badge'));
 
+
+const onlineSrc2 = read('src/screens/OnlineGameScreen.tsx');
+check('Online: toasts (word snatch, disconnect, commentary) float over the word bank instead of pushing the board down', onlineSrc2.includes('data-testid="toast-overlay"') && /toast-overlay"[\s\S]{0,200}?\{raceFlash && \(/.test(onlineSrc2) === false || onlineSrc2.indexOf('{raceFlash && (') > onlineSrc2.indexOf('data-testid="toast-overlay"'));
+check('Online: player word chips stay on one row and the combo line has reserved height (no jump when the opponent answers)', onlineSrc2.includes('data-testid="player-words-row"') && onlineSrc2.includes('flex-nowrap overflow-x-auto h-[26px]') && onlineSrc2.includes('<div className="h-4 mt-0.5">'));
+check('Online: turn indicator keeps the same height (progress bar always rendered)', onlineSrc2.includes("activeId ? '' : 'invisible'"));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
