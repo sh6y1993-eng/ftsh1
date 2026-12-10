@@ -2756,180 +2756,55 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     <div className="safe-screen min-h-dvh w-full max-w-5xl mx-auto" dir="rtl">
       <FitToScreen minScale={0.55}>
       <div className="p-2.5 sm:p-5 space-y-2 sm:space-y-3">
-      {/* Top Multiplayer Word Race HUD */}
-      <div
-        className="rounded-3xl p-3.5 sm:p-4 shadow-2xl border border-sky-500/30 relative overflow-hidden"
-        style={{
-          background: 'linear-gradient(180deg, #0b2436 0%, #061520 100%)'
-        }}
-      >
-        {/* Header Bar */}
-        <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-800/80 flex-wrap gap-2">
-          <button
-            onClick={() => {
-              sounds.playTap();
-              exitFinishedMatch();
-            }}
-            data-testid="leave-online-room"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold flex items-center gap-1 border border-slate-700/60 cursor-pointer"
-          >
-            <ArrowRight className="w-4 h-4" />
-            <span>مغادرة</span>
-          </button>
+      {/* Slim top bar: leave + report / block (stage, mode, difficulty, room code, score rows and progress bar were removed) */}
+      <div className="flex items-center justify-between gap-2" data-testid="online-top-bar">
+        <button
+          onClick={() => {
+            sounds.playTap();
+            exitFinishedMatch();
+          }}
+          data-testid="leave-online-room"
+          className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold flex items-center gap-1 border border-slate-700/60 cursor-pointer"
+        >
+          <ArrowRight className="w-4 h-4" />
+          <span>مغادرة</span>
+        </button>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {isSpeedMode ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200 text-xs font-black">
-                <Timer className="w-3.5 h-3.5 text-amber-300" />
-                <span>التحدي الخاطف (20ث) • {categoryObj.name}</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-lime-400/15 border border-lime-400/30 text-lime-300 text-xs font-black">
-                <Zap className="w-3.5 h-3.5 fill-lime-400 text-lime-400" />
-                <span>
-                  {playersList.length > 2
-                    ? `سباق ${playersList.length} لاعبين: اللي يصيد الكلمة أول تنحسب له • ${categoryObj.name}`
-                    : `تحدي لاعبين: اللي يصيد الكلمة أول تنحسب له • ${categoryObj.name}`}
-                </span>
-              </span>
-            )}
-            <span className="px-3 py-1 rounded-full bg-slate-900 border border-amber-400/50 text-amber-300 text-xs font-black">
-              المرحلة {room.roundNumber || 1} من {room.stagesCount || 50}
-            </span>
-            <span
-              className={`px-2.5 py-1 rounded-full border text-xs font-black ${
-                room.difficulty === 'EASY'
-                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
-                  : room.difficulty === 'HARD'
-                  ? 'bg-rose-500/15 border-rose-400/50 text-rose-300'
-                  : 'bg-cyan-500/15 border-cyan-400/50 text-cyan-300'
-              }`}
-            >
-              الصعوبة: {getOnlineDifficultyConfig(room.difficulty).label}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const nextMuted = !soundMuted;
-                sounds.setMuted(nextMuted);
-                setSoundMuted(nextMuted);
-                if (!nextMuted) {
-                  sounds.playMultiplayerWordScore(2, 0);
-                }
-              }}
-              className={`px-2.5 py-1 rounded-xl border text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer ${
-                soundMuted
-                  ? 'bg-slate-900 border-slate-700 text-slate-400'
-                  : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
-              }`}
-              title="تفعيل أو تجربة المؤثرات الصوتية الحماسية للنقاط"
-            >
-              {soundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span>{soundMuted ? 'الصوت مكتوم' : 'مؤثرات النقاط 🔊'}</span>
-            </button>
-            <div className="text-[11px] font-mono font-bold text-slate-400">
-              غرفة #{room.code}
-            </div>
-          </div>
-        </div>
-
-        {/* Compact players strip (replaces the big player cards): name, score, effects, report / block */}
-        <div className="flex flex-col gap-1.5" data-testid="players-strip">
-          {orderedHudPlayers.map((p, idx) => {
-            const isMe = String(p.id) === String(playerId);
-            const seatColor = getPlayerSeatColor(p.id, p.color);
-            const pHasShield = isMe ? myShieldActive : Boolean(oppShields[p.id]);
-            const pDebuff = !isMe ? oppDebuffs[p.id] : null;
-            const canModerate =
-              !isMe &&
-              Boolean(currentUser?.username && p.username) &&
-              !p.id.startsWith('bot_');
-            return (
-              <div
-                key={p.id}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border"
-                style={{ borderColor: `${seatColor}88` }}
-              >
-                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: seatColor }} />
-                <span
-                  className={`text-xs font-black truncate flex-1 min-w-0 ${isMe ? getNameGlowClass(currentUser?.equippedNameGlow) : ''}`}
-                  style={!isMe ? { color: seatColor } : undefined}
+        {/* Report / block stay reachable (App Store user-generated-content rules) */}
+        <div className="flex items-center gap-1.5" data-testid="players-moderation">
+          {orderedHudPlayers
+            .filter(
+              p =>
+                String(p.id) !== String(playerId) &&
+                Boolean(currentUser?.username && p.username) &&
+                !p.id.startsWith('bot_')
+            )
+            .map(p => (
+              <span key={p.id} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playTap();
+                    setReportTarget({ username: p.username, displayName: p.displayName });
+                  }}
+                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer"
+                  title={`الإبلاغ عن ${p.displayName}`}
+                  aria-label={`الإبلاغ عن ${p.displayName}`}
                 >
-                  {isMe ? `أنت (${p.displayName})` : `${p.displayName} (لاعب ${idx + 1})`}
-                </span>
-                {pHasShield && <span className="text-[10px] font-black text-emerald-300 shrink-0">🛡️</span>}
-                {pDebuff && (
-                  <span className="text-[10px] font-black px-1.5 rounded bg-amber-500/25 border border-amber-400/60 text-amber-200 animate-pulse shrink-0">
-                    {pDebuff.label} ({pDebuff.seconds}ث)
-                  </span>
-                )}
-                {(p.roundWins || 0) > 0 && <span className="text-[10px] font-black text-amber-300 shrink-0">🏆 {p.roundWins}</span>}
-                <span className="text-xs font-black text-white shrink-0">{p.score} نقطة</span>
-                {canModerate && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sounds.playTap();
-                        setReportTarget({ username: p.username, displayName: p.displayName });
-                      }}
-                      className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer shrink-0"
-                      title="الإبلاغ عن اللاعب"
-                    >
-                      <Flag className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={blockingOpponent}
-                      onClick={() => handleBlockOpponent(p.username, p.displayName)}
-                      className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer disabled:opacity-50 shrink-0"
-                      title="حظر اللاعب"
-                    >
-                      <Ban className="w-3 h-3" />
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Multi-Player Live Word Race Progress Bar */}
-        <div className="mt-3">
-          <div className="flex items-center justify-between text-[11px] font-black mb-1 px-1 flex-wrap gap-1.5">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {orderedHudPlayers.map(p => {
-                const isMe = String(p.id) === String(playerId);
-                const seatColor = getPlayerSeatColor(p.id, p.color);
-                return (
-                  <span key={p.id} style={{ color: seatColor }}>
-                    {isMe ? 'أنت' : p.displayName}: {(p.wordsFound || []).length}
-                  </span>
-                );
-              })}
-            </div>
-            <span className="text-slate-300">
-              متبقي في الطاولة: {Math.max(0, totalWords - foundWords.length)} من {totalWords}
-            </span>
-          </div>
-          <div className="w-full h-3 rounded-full bg-slate-950 border border-slate-800 overflow-hidden flex">
-            {orderedHudPlayers.map(p => {
-              const seatColor = getPlayerSeatColor(p.id, p.color);
-              const pct = ((p.wordsFound || []).length / Math.max(1, totalWords)) * 100;
-              if (pct <= 0) return null;
-              return (
-                <div
-                  key={p.id}
-                  className="h-full transition-all duration-300"
-                  style={{ width: `${pct}%`, backgroundColor: seatColor }}
-                />
-              );
-            })}
-            <div className="flex-1 bg-slate-900" />
-          </div>
+                  <Flag className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={blockingOpponent}
+                  onClick={() => handleBlockOpponent(p.username, p.displayName)}
+                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer disabled:opacity-50"
+                  title={`حظر ${p.displayName}`}
+                  aria-label={`حظر ${p.displayName}`}
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                </button>
+              </span>
+            ))}
         </div>
       </div>
 
