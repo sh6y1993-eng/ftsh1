@@ -100,7 +100,10 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [isPublicRoom, setIsPublicRoom] = useState<boolean>(false); // false = خاصة (selected in screenshot), true = عامة
   const [selectedGameMode, setSelectedGameMode] = useState<OnlineGameModeId>('WORD_RACE');
   const [showStoreModal, setShowStoreModal] = useState<boolean>(false);
-  const isSpeedModeUnlocked = (user?.unlockedOnlineModes || []).includes('SPEED_REVEAL_20S');
+  const speedModeOwned = (user?.unlockedOnlineModes || []).includes('SPEED_REVEAL_20S');
+  // A new player gets ONE free speed-mode game; after that it must be bought (500 coins) or unlocked with a code
+  const speedTrialAvailable = !speedModeOwned && !user?.speedTrialUsed;
+  const isSpeedModeUnlocked = speedModeOwned || speedTrialAvailable;
 
   // Entry Screen Quick Room Code Input & Join Room 5-Character Boxes State
   const [entryRoomCode, setEntryRoomCode] = useState<string>('');
@@ -465,6 +468,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             return;
           }
           const errCode = String(payload?.code || '');
+          if (errCode === 'MODE_LOCKED' && user) {
+            // The server says speed mode is not owned (e.g. a stale cached profile): fix the local view so the store lets the player buy it
+            onUpdateUser?.({
+              ...user,
+              unlockedOnlineModes: (user.unlockedOnlineModes || []).filter(m => m !== 'SPEED_REVEAL_20S'),
+              speedTrialUsed: true
+            });
+            setSelectedGameMode('WORD_RACE');
+          }
           const isAuthWsError = errCode === 'UNAUTHORIZED' || errCode === 'FORBIDDEN_USER_SPOOF';
           if (isAuthWsError) {
             clearStoredAuthToken(getVerifiedSessionAuth().username);
@@ -3163,7 +3175,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                         ) : (
                           isSpeedModeUnlocked ? (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black shrink-0">
-                              مفتوح ✓
+                              {speedTrialAvailable ? 'تجربة مجانية 🎁' : 'مفتوح ✓'}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[10px] font-black shrink-0">

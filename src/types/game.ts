@@ -378,6 +378,7 @@ export interface PlayerProfile {
   unlockedCategories?: string[];
   unlockedAvatars?: string[];
   unlockedOnlineModes?: string[];
+  speedTrialUsed?: boolean;
   isVip?: boolean;
   seasonXp?: number;
   claimedSeasonTiers?: number[];

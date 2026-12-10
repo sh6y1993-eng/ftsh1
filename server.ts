@@ -189,6 +189,10 @@ interface UserRecord {
   unlockedCategories?: string[];
   unlockedAvatars?: string[];
   unlockedOnlineModes?: string[];
+  /** The one free speed-mode (التحدي الخاطف) game a new player gets has been used */
+  speedTrialUsed?: boolean;
+  /** One-time cleanup: speed mode used to be granted to everyone for free */
+  speedModeMigrated?: boolean;
   isVip?: boolean;
   seasonXp?: number;
   claimedSeasonTiers?: number[];
@@ -547,6 +551,13 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (!Array.isArray(user.unlockedCategories)) user.unlockedCategories = [];
   if (!Array.isArray(user.unlockedAvatars)) user.unlockedAvatars = [];
   if (!Array.isArray(user.unlockedOnlineModes)) user.unlockedOnlineModes = [];
+  // Speed mode used to be unlocked for everyone. It is now a paid mode (500 coins / promo code) with ONE free trial game,
+  // so the old free grant is removed once per account.
+  if (!user.speedModeMigrated) {
+    user.unlockedOnlineModes = user.unlockedOnlineModes.filter(m => m !== 'SPEED_REVEAL_20S');
+    user.speedModeMigrated = true;
+  }
+  if (typeof user.speedTrialUsed !== 'boolean') user.speedTrialUsed = false;
   if (typeof user.isVip !== 'boolean') user.isVip = false;
   if (typeof user.seasonXp !== 'number') user.seasonXp = user.xp || 0;
   if (!Array.isArray(user.claimedSeasonTiers)) user.claimedSeasonTiers = [];
@@ -1789,7 +1800,21 @@ function userHasOnlineMode(user: UserRecord | undefined, mode: string): boolean 
   if (mode === 'WORD_RACE') return true;
   return Boolean(user && Array.isArray(user.unlockedOnlineModes) && user.unlockedOnlineModes.includes(mode));
 }
-const MODE_LOCKED_MESSAGE = 'مود التحدي الخاطف غير مفتوح لحسابك. افتحه من المتجر بالعملات.';
+/**
+ * Can this user start a game in `mode`? Owned modes always; otherwise a paid mode gets ONE free trial game per account.
+ * Consumes the trial when it is used (call it only when the room is really about to be created).
+ */
+function consumeOnlineModeAccess(user: UserRecord | undefined, mode: string): boolean {
+  if (!user) return false;
+  if (userHasOnlineMode(user, mode)) return true;
+  if (!user.speedTrialUsed) {
+    user.speedTrialUsed = true;
+    saveDatabase(db);
+    return true;
+  }
+  return false;
+}
+const MODE_LOCKED_MESSAGE = 'جربت مود التحدي الخاطف مرة مجانية. افتحه من المتجر بـ 500 عملة أو بكود.';
 
 const redeemCodeRateMap = new Map<string, number[]>();
 const friendActionRateMap = new Map<string, number[]>();
@@ -6695,7 +6720,7 @@ app.post('/api/rooms/create', (req, res) => {
   }
 
   const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
-  if (!userHasOnlineMode(verified.user, requestedMode)) {
+  if (!consumeOnlineModeAccess(verified.user, requestedMode)) {
     return res.status(403).json({ success: false, code: 'MODE_LOCKED', error: MODE_LOCKED_MESSAGE, message: MODE_LOCKED_MESSAGE });
   }
 
@@ -8494,7 +8519,7 @@ wss.on('connection', (ws, req) => {
           }
 
           const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
-          if (!userHasOnlineMode(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
+          if (!consumeOnlineModeAccess(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
             ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'MODE_LOCKED', message: MODE_LOCKED_MESSAGE } }));
             break;
           }
@@ -8630,6 +8655,10 @@ wss.on('connection', (ws, req) => {
           }
 
           const requestedMode = gameMode === 'SPEED_REVEAL_20S' ? 'SPEED_REVEAL_20S' : 'WORD_RACE';
+          if (!consumeOnlineModeAccess(db.users[normalizeUsername(String(verifiedUser))], requestedMode)) {
+            ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'MODE_LOCKED', message: MODE_LOCKED_MESSAGE } }));
+            break;
+          }
           const requestedStagesCount = normalizeStagesCount(stagesCount);
           const resolvedDifficulty = normalizeOnlineDifficulty(difficulty);
           const diffCfg = getOnlineDifficultyConfig(resolvedDifficulty);

@@ -83,7 +83,7 @@ check('the code is never shipped in client code', !fs.readdirSync('src', { recur
 // --- wiring
 const server = fs.readFileSync('server.ts', 'utf8');
 check('server spends a card from stock on every WS use (no stock => refused)', server.includes('BATTLE_CARD_NO_STOCK') && server.includes('cardOwner.battleCards![cardId] = stockBefore - 1'));
-check('rooms: speed mode creation is blocked unless unlocked (HTTP + WS)', (server.match(/userHasOnlineMode\(/g) || []).length >= 3 && server.includes("code: 'MODE_LOCKED'"));
+check('rooms: speed mode creation is blocked unless unlocked (HTTP + WS)', (server.match(/consumeOnlineModeAccess\(/g) || []).length >= 4 && server.includes("code: 'MODE_LOCKED'"));
 check('server no longer force-unlocks the speed mode', !/unlockedOnlineModes\.push\('SPEED_REVEAL_20S'\)/.test(server));
 check('promo code attempts are rate limited', server.includes('redeemCodeRateMap'));
 const store = fs.readFileSync('src/components/StoreModal.tsx', 'utf8');
@@ -95,6 +95,25 @@ const lobby = fs.readFileSync('src/screens/OnlineLobbyScreen.tsx', 'utf8');
 check('lobby: speed mode shows a lock + price and opens the store when locked', lobby.includes('isSpeedModeUnlocked') && !lobby.includes('const isSpeedModeUnlocked = true'));
 const og = fs.readFileSync('src/screens/OnlineGameScreen.tsx', 'utf8');
 check('online game: card buttons show owned count and open the store at 0', og.includes('BATTLE_CARD_INVENTORY') && og.includes('×${owned}'));
+
+
+// --- speed mode: one free trial, then 500 coins or the "free" code
+{
+  const u = fresh({ coins: 0 });
+  const f = run(u, 'REDEEM_CODE', { code: ' FREE ' });
+  check('code "free" unlocks the speed mode (no coins)', f.ok && u.unlockedOnlineModes.includes('SPEED_REVEAL_20S') && u.coins === 0);
+  check('code "free" works once per account', run(u, 'REDEEM_CODE', { code: 'free' }).status === 409);
+  const owner = fresh({ coins: 0, unlockedOnlineModes: ['SPEED_REVEAL_20S'] });
+  check('code "free" does not burn the code when the mode is already owned', run(owner, 'REDEEM_CODE', { code: 'free' }).status === 409 && !(owner.redeemedPromoCodes || []).includes('free'));
+  const g = fresh({ username: 'guest_x', coins: 0 });
+  check('guests cannot use "free"', run(g, 'REDEEM_CODE', { code: 'free' }).status === 403);
+  const buyer = fresh({ coins: 500 });
+  check('speed mode can be bought with 500 coins', run(buyer, 'BUY_ONLINE_MODE', { modeId: 'SPEED_REVEAL_20S' }).ok && buyer.coins === 0 && buyer.unlockedOnlineModes.includes('SPEED_REVEAL_20S'));
+}
+check('server: one free speed-mode trial per account, consumed on room creation, then locked', server.includes('speedTrialUsed') && server.includes('function consumeOnlineModeAccess') && server.includes('user.speedTrialUsed = true'));
+check('server: quick match also checks the speed-mode access', /case 'QUICK_MATCH'[\s\S]{0,1800}consumeOnlineModeAccess\(/.test(server));
+check('server: old free speed-mode grants are removed once (speedModeMigrated)', server.includes('speedModeMigrated') && server.includes("filter(m => m !== 'SPEED_REVEAL_20S')"));
+check('lobby: new players see a free-trial badge, then the lock', lobby.includes('speedTrialAvailable') && lobby.includes('تجربة مجانية'));
 
 console.log(`\n=== STORE ECONOMY SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
