@@ -6,6 +6,7 @@ import { DailyStreakModal } from '../components/DailyStreakModal';
 import { FriendsModal } from '../components/FriendsModal';
 import { NotificationsModal } from '../components/NotificationsModal';
 import { FitToScreen } from '../components/FitToScreen';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { StoreModal } from '../components/StoreModal';
 import { getNameGlowClass } from '../engine/gameCategories';
 import { sounds } from '../utils/audio';
@@ -540,6 +541,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               العب تحدي اليوم ⚡
             </span>
           </button>
+
+          <AnnouncementBanner onOpen={() => { sounds.playTap(); onNavigate('ONLINE_LOBBY'); }} />
 
           {/* 2-Column Row: لعب محلي (Right) & اللعب أونلاين (Left) */}
           <div className="grid grid-cols-2 gap-3.5 sm:gap-4">

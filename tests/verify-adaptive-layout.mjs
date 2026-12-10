@@ -143,5 +143,13 @@ const sbSrcAu = read('src/services/supabaseClient.ts');
 check('Apple sign-in (iPhone): no second Supabase session is created next to the server session', !/signInWithIdToken\(/.test(sbSrcAu.slice(sbSrcAu.indexOf('export async function signInWithAppleOAuth'), sbSrcAu.indexOf('export async function authenticateWithAppleAccount'))));
 check('Apple sign-in: a leftover Supabase session never replaces the account that has a real server session (and old Apple sessions are signed out)', appSrcAu.includes('hasServerSession') && appSrcAu.includes("provider === 'apple' && isNativeIOSApp()") && appSrcAu.includes("signOut({ scope: 'local' })"));
 
+check('Home screen has a timed announcement banner fed by the server (starts/ends, removable by admin)',
+  /AnnouncementBanner/.test(read('src/screens/HomeScreen.tsx')) &&
+  /\/api\/announcements\/active/.test(read('src/components/AnnouncementBanner.tsx')) &&
+  /startsAt <= now && a\.endsAt > now/.test(read('server.ts')) &&
+  /app\.post\('\/api\/admin\/announcements'/.test(read('server.ts')) &&
+  /app\.delete\('\/api\/admin\/announcements/.test(read('server.ts')) &&
+  /announcement-form/.test(read('src/screens/AdminModerationScreen.tsx')));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);

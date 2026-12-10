@@ -58,6 +58,40 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState('');
   const [grant, setGrant] = useState({ username: '', userId: '', categoryId: 'kuwait_heritage', fromLevel: '1', toLevel: '10', stars: '3', note: '' });
+  const [ann, setAnn] = useState({ emoji: '🎮', title: '', body: '', startInDays: '0', durationDays: '7' });
+  const [annList, setAnnList] = useState<any[]>([]);
+  const loadAnn = useCallback(async () => {
+    if (!adminToken) return;
+    try {
+      const res = await apiFetch('/api/admin/announcements', { headers: { 'x-admin-token': adminToken } });
+      const data = await res.json().catch(() => null);
+      if (data?.success) setAnnList(data.announcements || []);
+    } catch {
+      // ignore
+    }
+  }, [adminToken]);
+  useEffect(() => { void loadAnn(); }, [loadAnn]);
+  const handleAddAnn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    try {
+      const res = await apiFetch('/api/admin/announcements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+        body: JSON.stringify({ ...ann, startInDays: Number(ann.startInDays), durationDays: Number(ann.durationDays) })
+      });
+      const data = await res.json().catch(() => null);
+      setActionMsg(data?.success ? 'تم نشر الإعلان' : (data?.error || 'تعذر نشر الإعلان'));
+      if (data?.success) { setAnn(a => ({ ...a, title: '', body: '' })); void loadAnn(); }
+    } catch {
+      setActionMsg('حدث خطأ أثناء الاتصال بالخادم');
+    }
+  };
+  const handleDeleteAnn = async (id: string) => {
+    if (!adminToken) return;
+    await apiFetch(`/api/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'x-admin-token': adminToken } }).catch(() => null);
+    void loadAnn();
+  };
   const handleLookup = async () => {
     if (!adminToken || !grant.username.trim()) return;
     setActionMsg('');
@@ -338,6 +372,22 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
             ))}
             <button type="button" onClick={handleLookup} data-testid="lookup-account" className="w-full py-2.5 rounded-xl bg-slate-700 text-white font-black text-sm cursor-pointer">بحث عن الحساب وتعبئة المعرّف</button>
             <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">إضافة المراحل</button>
+          </form>
+
+          <form onSubmit={handleAddAnn} data-testid="announcement-form" className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+            <div className="text-sm font-black text-white">إعلان نمط لعب في الصفحة الرئيسية</div>
+            <input value={ann.emoji} onChange={e => setAnn(a => ({ ...a, emoji: e.target.value }))} placeholder="إيموجي" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <input value={ann.title} onChange={e => setAnn(a => ({ ...a, title: e.target.value }))} placeholder="العنوان (مثال: نمط الأرواح الثلاث قادم!)" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <input value={ann.body} onChange={e => setAnn(a => ({ ...a, body: e.target.value }))} placeholder="النص القصير" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <input dir="ltr" value={ann.startInDays} onChange={e => setAnn(a => ({ ...a, startInDays: e.target.value }))} placeholder="يبدأ بعد كم يوم (0 = الآن)" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <input dir="ltr" value={ann.durationDays} onChange={e => setAnn(a => ({ ...a, durationDays: e.target.value }))} placeholder="مدة العرض بالأيام" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-sm cursor-pointer">نشر الإعلان</button>
+            {annList.map(a => (
+              <div key={a.id} className="flex items-center justify-between gap-2 text-xs text-slate-300 border-t border-slate-800 pt-2">
+                <span className="truncate">{a.emoji} {a.title} — حتى {new Date(a.endsAt).toLocaleDateString('ar-KW')}</span>
+                <button type="button" onClick={() => handleDeleteAnn(a.id)} className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-200 cursor-pointer">حذف</button>
+              </div>
+            ))}
           </form>
 
           {/* Reports List */}

@@ -283,6 +283,8 @@ interface DatabaseState {
   deletedIdentities?: { username: string; id: string; deletedAt: string; source?: string }[];
   reports?: PlayerReport[];
   adminAuditLog?: AdminAuditLogEntry[];
+  /** Home-screen announcements for new/limited-time game modes (shown between startsAt and endsAt). */
+  announcements?: { id: string; title: string; body: string; emoji: string; startsAt: number; endsAt: number; createdAt: number }[];
 }
 
 const DAILY_CHALLENGE_TEMPLATES: Omit<ServerDailyChallengeTask, 'current' | 'completed' | 'claimed'>[] = [
@@ -735,6 +737,9 @@ function ensureSeedUsers(state: DatabaseState) {
   }
   if (!Array.isArray(state.adminAuditLog)) {
     state.adminAuditLog = [];
+  }
+  if (!Array.isArray(state.announcements)) {
+    state.announcements = [];
   }
   const deletedSet = new Set(state.deletedUsernames.map(u => normalizeUsername(u)));
 
@@ -4530,6 +4535,52 @@ function appendAdminAudit(action: string, user: UserRecord, note: string) {
   });
   db.adminAuditLog = db.adminAuditLog.slice(0, 200);
 }
+
+app.get('/api/announcements/active', (_req, res) => {
+  const now = Date.now();
+  const list = (db.announcements || [])
+    .filter(a => a.startsAt <= now && a.endsAt > now)
+    .map(a => ({ id: a.id, title: a.title, body: a.body, emoji: a.emoji, endsAt: a.endsAt }));
+  res.json({ success: true, announcements: list });
+});
+
+app.get('/api/admin/announcements', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  res.json({ success: true, announcements: db.announcements || [] });
+});
+
+app.post('/api/admin/announcements', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const title = String(req.body?.title || '').trim().slice(0, 60);
+  const body = String(req.body?.body || '').trim().slice(0, 200);
+  const emoji = String(req.body?.emoji || '🎮').trim().slice(0, 8) || '🎮';
+  const startInDays = Math.max(0, Math.min(60, Number(req.body?.startInDays) || 0));
+  const durationDays = Math.max(0.1, Math.min(90, Number(req.body?.durationDays) || 7));
+  if (title.length < 2 || body.length < 2) {
+    res.status(400).json({ success: false, error: 'اكتب عنوان ونص للإعلان' });
+    return;
+  }
+  if (!Array.isArray(db.announcements)) db.announcements = [];
+  const now = Date.now();
+  const startsAt = now + startInDays * 86400000;
+  const item = {
+    id: `ann_${now}_${crypto.randomBytes(3).toString('hex')}`,
+    title, body, emoji, startsAt,
+    endsAt: startsAt + durationDays * 86400000,
+    createdAt: now
+  };
+  db.announcements.unshift(item);
+  db.announcements = db.announcements.slice(0, 30);
+  saveDatabase(db);
+  res.json({ success: true, announcement: item });
+});
+
+app.delete('/api/admin/announcements/:id', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  db.announcements = (db.announcements || []).filter(a => a.id !== req.params.id);
+  saveDatabase(db);
+  res.json({ success: true });
+});
 
 app.get('/api/admin/accounts/lookup', (req, res) => {
   if (!requireAdminSessionOrReply(req, res)) return;
