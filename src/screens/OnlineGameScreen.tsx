@@ -1448,6 +1448,13 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     return () => clearTimeout(timer);
   }, [raceFlash]);
 
+  // The disconnection notice is temporary too: hide it after 6 seconds
+  useEffect(() => {
+    if (!disconnectionNotice) return;
+    const timer = setTimeout(() => setDisconnectionNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [disconnectionNotice]);
+
   // SPEED_REVEAL_20S: Live sequential 20s turn countdown display & server-authoritative REST sync on WS disconnect
   useEffect(() => {
     if (!isSpeedMode || gameFinished) return;
