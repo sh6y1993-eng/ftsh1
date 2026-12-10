@@ -2096,6 +2096,40 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
                     syncProfileWithSupabase(updated);
                   }
                 }
+                else {
+                  if (!user || !onUpdateUser || !stageSessionId) {
+                    sounds.playError();
+                    setStatusBanner('⚠️ الوقت الإضافي يحتاج اتصالاً بالإنترنت');
+                    return;
+                  }
+                  try {
+                    const res = await fetch('/api/stage/buy-extra-time', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        username: user.username,
+                        sessionId: stageSessionId,
+                        requestId: `extra_time_${Date.now()}`
+                      })
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) {
+                      sounds.playError();
+                      setStatusBanner(`⚠️ ${data.error || 'تعذر شراء الوقت الإضافي'}`);
+                      if (data.code === 'INSUFFICIENT_COINS') setShowStoreModal(true);
+                      return;
+                    }
+                    if (data.user) {
+                      const saved = saveUserToLocalMap(data.user);
+                      onUpdateUser(saved);
+                      syncProfileWithSupabase(saved);
+                    }
+                  } catch {
+                    sounds.playError();
+                    setStatusBanner('⚠️ تعذر الاتصال بالخادم، لم يتم خصم أي عملات');
+                    return;
+                  }
+                }
                 setSeconds(s => Math.max(0, s - 60));
                 setIsTimedOut(false);
               }}
@@ -2110,7 +2144,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
               <span>
                 {(user?.powerUps?.TIME_EXTEND || 0) > 0
                   ? `⏳ استخدام تذكرة تمديد (+60ث) • لديك ×${user?.powerUps?.TIME_EXTEND}`
-                  : 'تمديد دقيقة إضافية (+60 ثانية) للمواصلة'}
+                  : 'تمديد دقيقة إضافية (+60 ثانية) • 100 عملة 🪙'}
               </span>
             </button>
 

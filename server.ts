@@ -5179,6 +5179,64 @@ app.post('/api/stage/use-powerup', (req, res) => {
   }
 });
 
+const EXTRA_TIME_COIN_PRICE = 100;
+
+app.post('/api/stage/buy-extra-time', (req, res) => {
+  const { username, sessionId, requestId } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+
+  const cleanUser = verified.username;
+  const user = verified.user;
+  const lockKey = `extra-time:${cleanUser}`;
+  if (!acquireAtomicLock(lockKey)) {
+    return res.status(409).json({ error: 'طلب قيد المعالجة حالياً', duplicate: true });
+  }
+
+  try {
+    if (checkAndRecordRequestId(user, requestId)) {
+      return res.status(409).json({
+        error: 'تم تنفيذ هذا الطلب مسبقاً',
+        duplicate: true,
+        user: sanitizeUserForClient(user)
+      });
+    }
+
+    const session = sessionId ? activeStageSessions[sessionId] : undefined;
+    if (!session) {
+      return res.status(400).json({ error: 'جلسة اللعب غير موجودة أو انتهت' });
+    }
+    if (session.username !== cleanUser) {
+      return res.status(403).json({ error: 'غير مصرح: جلسة اللعب تخص لاعباً آخر' });
+    }
+    if (session.completed) {
+      return res.status(400).json({ error: 'المرحلة منتهية بالفعل' });
+    }
+
+    const balance = Number(user.coins) || 0;
+    if (balance < EXTRA_TIME_COIN_PRICE) {
+      return res.status(400).json({
+        error: `رصيدك غير كافٍ. الوقت الإضافي يكلف ${EXTRA_TIME_COIN_PRICE} عملة`,
+        code: 'INSUFFICIENT_COINS',
+        price: EXTRA_TIME_COIN_PRICE
+      });
+    }
+
+    user.coins = balance - EXTRA_TIME_COIN_PRICE;
+    session.timeExtendSeconds += 60;
+    saveDatabase(db);
+
+    res.json({
+      success: true,
+      costPaid: EXTRA_TIME_COIN_PRICE,
+      coins: user.coins,
+      user: sanitizeUserForClient(user)
+    });
+  } finally {
+    releaseAtomicLock(lockKey);
+  }
+});
+
 app.post('/api/progress/complete-level', (req, res) => {
   const { username, sessionId, requestId, categoryId: rawCategoryId, levelNumber: rawLevelNumber } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
