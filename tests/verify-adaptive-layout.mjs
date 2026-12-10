@@ -161,7 +161,9 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
   check('Magnified letters scale from the real tile width (container query) with a safe fallback',
     /container-type: inline-size/.test(css) && /@supports \(width: 1cqw\)/.test(css) && /100cqw/.test(css));
   check('Magnifier keeps selection/hit-testing intact (cells keep data-cell-row/col, only classes change)',
-    /data-cell-row=\{rIdx\}/.test(gb) && /isMagnified \? 'letter-grid-magnified p-1 sm:p-2' : 'p-2 sm:p-4'/.test(gb));
+    /data-cell-row=\{rIdx\}/.test(gb) && /isMagnified \? 'letter-grid-magnified p-1 sm:p-2'/.test(gb));
+  check('Grids bigger than 8x8 keep large letters (letter-grid-boost, layout untouched)',
+    /gridSize > 8 \? 'letter-grid-boost p-2 sm:p-4'/.test(gb) && /\.letter-grid-boost \[data-cell-row\]/.test(css));
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
