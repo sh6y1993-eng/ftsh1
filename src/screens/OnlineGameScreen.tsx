@@ -2404,28 +2404,40 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
     applyRematchStarted(nextRoom, initiatorName, nextRoundNumber);
   }, [applyRematchStarted, clearRematchTimer, currentUser?.displayName, currentUser?.username, myPlayer?.displayName, playerId]);
 
-  // Leaving after a finished match: tell the server we left so the lobby never resumes this room
+  // Leaving (mid-match OR after the match): tell the server we left BEFORE going back to the lobby.
+  // Otherwise the lobby finds this player still inside the room, resumes it and throws them back onto the same table
+  // (the "can't leave the room, screen keeps bouncing" bug).
+  const leavingRef = React.useRef(false);
   const exitFinishedMatch = useCallback(() => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
     const current = roomRef.current;
-    if (current?.code && (current.state === 'FINISHED' || current.seriesCompleted)) {
-      try {
-        const token = getWsAuthToken();
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-          headers['x-auth-token'] = token;
-        }
-        void fetch('/api/rooms/leave', {
-          method: 'POST',
-          headers,
-          keepalive: true,
-          body: JSON.stringify({ code: current.code, playerId, username: currentUser?.username })
-        }).catch(() => undefined);
-      } catch {
-        // Leaving is best-effort; the server also cleans finished rooms on its own
-      }
+    const finish = () => {
+      leavingRef.current = false;
+      onExit();
+    };
+    if (!current?.code) {
+      finish();
+      return;
     }
-    onExit();
+    try {
+      const token = getWsAuthToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+        headers['x-auth-token'] = token;
+      }
+      const request = fetch('/api/rooms/leave', {
+        method: 'POST',
+        headers,
+        keepalive: true,
+        body: JSON.stringify({ code: current.code, playerId, username: currentUser?.username })
+      }).catch(() => undefined);
+      // Wait for the server (at most 2 s) so the lobby does not resume the room we are leaving
+      void Promise.race([request, new Promise(resolve => setTimeout(resolve, 2000))]).then(finish, finish);
+    } catch {
+      finish();
+    }
   }, [onExit, playerId, currentUser?.username, getWsAuthToken]);
 
   // One-Click Rematch without changing category (WS primary + instant REST/MQTT fallback so it never hangs)
@@ -2741,8 +2753,9 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
           <button
             onClick={() => {
               sounds.playTap();
-              onExit();
+              exitFinishedMatch();
             }}
+            data-testid="leave-online-room"
             className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold flex items-center gap-1 border border-slate-700/60 cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />

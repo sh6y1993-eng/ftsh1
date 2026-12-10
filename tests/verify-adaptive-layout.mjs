@@ -126,5 +126,10 @@ check('Find-a-player: when a player is found, the waiting player is asked "تب�
 check('Find-a-player: server holds the start until the waiting player accepts, auto-starts after 10 s, and re-searches (robot) if they leave', serverSrcQM.includes('quickMatchPending = true') && serverSrcQM.includes('function scheduleQuickMatchAutoStart') && serverSrcQM.includes("case 'QUICK_MATCH_RESPOND'") && /case 'ROOM_LEAVE'[\s\S]{0,4000}scheduleQuickMatchBot\(room\.code\)/.test(serverSrcQM));
 check('Find-a-player: only the host of a pending quick-match room can accept', /case 'QUICK_MATCH_RESPOND'[\s\S]{0,700}room\.hostId !== playerId\) break/.test(serverSrcQM));
 
+
+const onlineSrcLeave = read('src/screens/OnlineGameScreen.tsx');
+check('Online: the header "مغادرة" button really leaves the room on the server (waits for it) before going to the lobby', onlineSrcLeave.includes('data-testid="leave-online-room"') && /data-testid="leave-online-room"/.test(onlineSrcLeave) && onlineSrcLeave.includes('exitFinishedMatch();') && !/sounds\.playTap\(\);\s*onExit\(\);/.test(onlineSrcLeave) && onlineSrcLeave.includes("fetch('/api/rooms/leave'") && onlineSrcLeave.includes('Promise.race'));
+check('Online: leaving is not limited to finished matches any more', !onlineSrcLeave.includes("current.state === 'FINISHED' || current.seriesCompleted)) {"));
+
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
 process.exit(failed ? 1 : 0);
