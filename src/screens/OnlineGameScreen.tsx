@@ -11,7 +11,6 @@ import {
 import { generateWordSearchGrid, normalizeArabicWord } from '../engine/wordSearch';
 import { GameBoard } from '../components/GameBoard';
 import { WordBank } from '../components/WordBank';
-import { KuwaitiCommentary } from '../components/KuwaitiCommentary';
 import { TVRemoteHint } from '../components/TVRemoteHint';
 import { StoreModal } from '../components/StoreModal';
 import { ReportPlayerModal } from '../components/ReportPlayerModal';
@@ -2923,8 +2922,6 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
         </div>
       )}
 
-      {/* Kuwaiti Commentary / Reaction Live Feed */}
-      <KuwaitiCommentary message={kuwaitiMsg} type={commentType} />
 
         </div>
       {/* Target Word Bank with Ownership Badges & Blind-Words Card Support */}
