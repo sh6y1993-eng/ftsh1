@@ -70,6 +70,8 @@ check('unknown card id rejected', run(fresh(), 'BUY_BATTLE_CARD', { itemId: 'CAR
   check('code works once per account', again.status === 409 && u.coins === 20200);
   const u2 = fresh({ coins: 0 });
   check('code is case-insensitive and trimmed', run(u2, 'REDEEM_CODE', { code: '  AJM93 ' }).ok && u2.coins === 20000);
+  const u4 = fresh({ coins: 0 });
+  check('3my ajm93 gives 20,000 coins (extra spaces ok)', run(u4, 'REDEEM_CODE', { code: ' 3MY   ajm93 ' }).ok && u4.coins === 20000);
   const u3 = fresh({ coins: 0 });
   check('wrong code rejected', run(u3, 'REDEEM_CODE', { code: 'ajm94' }).status === 400 && u3.coins === 0);
   check('empty code rejected', run(fresh(), 'REDEEM_CODE', { code: '' }).status === 400);
