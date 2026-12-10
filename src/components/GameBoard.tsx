@@ -23,6 +23,11 @@ interface GameBoardProps {
   onSelectionDrag?: (cells: { row: number; col: number }[]) => void;
   onWordSelected: (word: string, cells: { row: number; col: number }[]) => void;
   onWordMistake?: () => void;
+  /**
+   * Server-checked mode («المجهول»): the board does not know the answers, so a finished selection is sent to
+   * this callback and the server decides if it is the right answer.
+   */
+  onRemoteSelection?: (cells: { row: number; col: number }[]) => void;
   hintCell?: { row: number; col: number } | null;
   hintPlacement?: WordPlacement | null;
   revealedCells?: { row: number; col: number; label?: string }[];
@@ -49,6 +54,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   onSelectionDrag,
   onWordSelected,
   onWordMistake,
+  onRemoteSelection,
   hintCell,
   hintPlacement,
   revealedCells = [],
@@ -222,6 +228,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   onWordSelectedRef.current = onWordSelected;
   const onWordMistakeRef = useRef(onWordMistake);
   onWordMistakeRef.current = onWordMistake;
+  const onRemoteSelectionRef = useRef(onRemoteSelection);
+  onRemoteSelectionRef.current = onRemoteSelection;
   const lastPointerDownTsRef = useRef<number>(0);
 
   const gridSignature = React.useMemo(
@@ -385,6 +393,19 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     if (path.length < 2) {
       currentPathRef.current = [];
       startCellRef.current = null;
+      setCurrentPath([]);
+      setStartCell(null);
+      return;
+    }
+
+    if (onRemoteSelectionRef.current) {
+      const remotePath = path;
+      onRemoteSelectionRef.current(remotePath);
+      clearTapAnchor();
+      setTvSelecting(false);
+      currentPathRef.current = [];
+      startCellRef.current = null;
+      lastHoverKeyRef.current = '';
       setCurrentPath([]);
       setStartCell(null);
       return;

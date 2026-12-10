@@ -15,6 +15,8 @@ import {
 } from '../engine/gameCategories';
 import { GameBoard } from '../components/GameBoard';
 import { WordBank } from '../components/WordBank';
+import { MysteryCluePanel, MysteryClue } from '../components/MysteryCluePanel';
+import { isMysteryCategory } from '../engine/mysteryMeta';
 import { TVRemoteHint } from '../components/TVRemoteHint';
 import { DailyChallengesModal } from '../components/DailyChallengesModal';
 import { StoreModal } from '../components/StoreModal';
@@ -95,7 +97,16 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const [board, setBoard] = useState<GeneratedBoard | null>(null);
   const [foundWords, setFoundWords] = useState<string[]>([]);
   const [showStageDetails, setShowStageDetails] = useState(false);
-  const STAGE_TIME_LIMIT = 120; // 2 minutes per stage (دقيقتين لكل مرحلة)
+  const isMystery = isMysteryCategory(category.id);
+  // Normal stages: 2 minutes. «المجهول»: thinking time, 45 seconds per clue (the server-side star rules are unchanged).
+  const STAGE_TIME_LIMIT = isMystery ? Math.max(1, levelInfo.wordCount) * 45 : 120;
+  const [mysteryClue, setMysteryClue] = useState<MysteryClue | null>(null);
+  const [mysteryAnswerLength, setMysteryAnswerLength] = useState<number | null>(null);
+  const [mysteryLastFound, setMysteryLastFound] = useState<{ word: string; explanation?: string } | null>(null);
+  const [mysteryError, setMysteryError] = useState('');
+  const [mysteryDone, setMysteryDone] = useState(false);
+  const mysteryBusyRef = useRef(false);
+  const mysteryLastFoundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [mistakes, setMistakes] = useState(0);
   const [hintsUsedCount, setHintsUsedCount] = useState(0);
   const [score, setScore] = useState(0);
@@ -167,6 +178,12 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       setDimUnusedCells(false);
       setFreezeSecondsRemaining(0);
       setDoubleBoostActive(false);
+      setMysteryClue(null);
+      setMysteryAnswerLength(null);
+      setMysteryLastFound(null);
+      setMysteryError('');
+      setMysteryDone(false);
+      mysteryBusyRef.current = false;
       setStatusBanner(
         isReplay
           ? tvMode
@@ -191,6 +208,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           const data = await res.json();
           if (data.success && data.sessionId && Array.isArray(data.grid)) {
             setStageSessionId(data.sessionId);
+            if (data.mystery && data.clue) setMysteryClue(data.clue);
             const serverBoard: GeneratedBoard = {
               grid: data.grid,
               gridSize: data.gridSize || levelInfo.gridSize,
@@ -203,6 +221,13 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
         }
       } catch {
         // Fallback to local board generation below
+      }
+
+      if (isMysteryCategory(category.id)) {
+        // «المجهول» is played against the server only (the answers never exist on the phone).
+        setStageSessionId(null);
+        setMysteryError('مرحلة المجهول تحتاج اتصالاً بالإنترنت. تأكد من اتصالك وحاول مرة أخرى.');
+        return;
       }
 
       setStageSessionId(null);
@@ -470,6 +495,86 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   };
 
   // Handle wrong selection mistake
+  // «المجهول»: the server decides if the selected line is the answer of the CURRENT clue.
+  const handleMysteryAnswer = async (selectedCells: { row: number; col: number }[]) => {
+    if (!stageSessionId || mysteryBusyRef.current || isTimedOut || isPaused) return;
+    mysteryBusyRef.current = true;
+    try {
+      const res = await fetch('/api/mystery/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: user?.username || 'ahmad_kwt',
+          sessionId: stageSessionId,
+          cells: selectedCells
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        sounds.playError();
+        setStatusBanner(data?.error || 'تعذر التحقق من الإجابة، حاول مرة أخرى');
+        return;
+      }
+      if (!data.valid) {
+        setMistakes(m => m + 1);
+        sounds.playError();
+        setStatusBanner(KUWAITI_MISTAKES[Math.floor(Math.random() * KUWAITI_MISTAKES.length)]);
+        return;
+      }
+
+      const token: string = data.token;
+      const foundCells: { row: number; col: number }[] = data.cells;
+      setBoard(prev =>
+        prev
+          ? {
+              ...prev,
+              wordPlacements: prev.wordPlacements.map(wp =>
+                wp.word === token ? { ...wp, cells: foundCells, displayWord: data.displayWord, color: data.color || wp.color } : wp
+              )
+            }
+          : prev
+      );
+      sounds.playWordFound();
+      const updated = [...foundWords, token];
+      setFoundWords(updated);
+      const gained = (data.wordScore || 0) + (data.stageBonus || 0);
+      setScore(s => s + gained);
+      setStatusBanner(
+        data.stageBonus
+          ? `${KUWAITI_PRAISES[Math.floor(Math.random() * KUWAITI_PRAISES.length)]} +${data.stageBonus} مكافأة بدون تلميحات!`
+          : KUWAITI_PRAISES[Math.floor(Math.random() * KUWAITI_PRAISES.length)]
+      );
+      setHintCell(null);
+      setRevealedCells([]);
+      setShowWordLengths(false);
+      setMysteryAnswerLength(null);
+      setMysteryLastFound({ word: data.displayWord, explanation: data.explanation });
+      if (mysteryLastFoundTimerRef.current) clearTimeout(mysteryLastFoundTimerRef.current);
+      mysteryLastFoundTimerRef.current = setTimeout(() => setMysteryLastFound(null), 3500);
+      setMysteryClue(data.nextClue || null);
+
+      if (data.allWordsCompleted) {
+        setMysteryDone(true);
+        if (timerRef.current) clearInterval(timerRef.current);
+        sounds.playVictory();
+        const star2 = hintsUsedCount === 0;
+        const star3 = seconds < 60;
+        const stars = 1 + (star2 ? 1 : 0) + (star3 ? 1 : 0);
+        const totalAttempts = updated.length + mistakes;
+        const finalAccuracy = totalAttempts > 0 ? Math.round((updated.length / totalAttempts) * 100) : 100;
+        const activeSid = stageSessionId;
+        setTimeout(() => {
+          onLevelComplete(stars, seconds, score + gained, finalAccuracy, updated.length, hintsUsedCount, doubleBoostActive, activeSid);
+        }, 900);
+      }
+    } catch {
+      sounds.playError();
+      setStatusBanner('تعذر الاتصال بالخادم، حاول مرة أخرى');
+    } finally {
+      mysteryBusyRef.current = false;
+    }
+  };
+
   const handleWordMistake = () => {
     setMistakes(m => m + 1);
     const mistakeMsg = KUWAITI_MISTAKES[Math.floor(Math.random() * KUWAITI_MISTAKES.length)];
@@ -488,6 +593,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
     if (!board) return;
     const remaining = board.wordPlacements.filter(p => !foundWords.includes(p.word));
     if (remaining.length === 0) return;
+    if (isMystery && hintType === 'FULL_WORD') return;
 
     const def = HINT_DEFINITIONS.find(h => h.id === hintType) || HINT_DEFINITIONS[0];
     const currentCoins = user?.coins ?? 20000;
@@ -509,6 +615,13 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const data = await res.json();
+        if (isMystery && (!res.ok || !data.success)) {
+          // «المجهول» hints are server-only (the local fallback below would need the answers on the phone)
+          sounds.playError();
+          setShowHintsPickerModal(false);
+          setStatusBanner(data?.error || data?.message || 'تعذر استخدام التلميح الآن');
+          return;
+        }
         if (!res.ok || !data.success) {
           // Only redirect to Store if the player genuinely has neither hints nor coins locally!
           if (!hasLocalBalance) {
@@ -538,15 +651,20 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           if (Array.isArray(effect.revealedCells) && effect.revealedCells.length > 0) {
             setRevealedCells(prev => [...prev, ...effect.revealedCells]);
             if (hintType === 'WORD_START') {
-              setHintCell(effect.revealedCells[0]);
+              setHintCell(isMystery ? effect.revealedCells[effect.revealedCells.length - 1] : effect.revealedCells[0]);
               setStatusBanner(
-                `🎯 تلميح (بداية الكلمة): الكلمة «${effect.targetDisplayWord}» تبدأ من الخانة الذهبية المرقمة بـ (١ • بداية)!`
+                isMystery
+                  ? '🎯 تلميح (بداية الكلمة): تم تمييز الخانة التي تبدأ منها إجابة هذا اللغز!'
+                  : `🎯 تلميح (بداية الكلمة): الكلمة «${effect.targetDisplayWord}» تبدأ من الخانة الذهبية المرقمة بـ (١ • بداية)!`
               );
             } else {
               setStatusBanner(`🔤 تلميح (كشف حرف واحد): تم تمييز حرف من كلمة مطلوبة على الشبكة!`);
             }
           } else if (effect.showWordLengths) {
             setShowWordLengths(true);
+            if (isMystery && typeof effect.currentAnswerLength === 'number') {
+              setMysteryAnswerLength(effect.currentAnswerLength);
+            }
             setStatusBanner(`📏 تلميح (عدد الحروف): تم إظهار عدد حروف كل كلمة متبقية في بنك الكلمات!`);
           } else if (Array.isArray(effect.removedDistractorCells)) {
             setDimUnusedCells(true);
@@ -566,6 +684,11 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       }
     } catch {
       // Fallback to local hint execution when offline
+      if (isMystery) {
+        setShowHintsPickerModal(false);
+        setStatusBanner('تعذر الاتصال بالخادم لاستخدام التلميح');
+        return;
+      }
     }
 
     let nextHints = hintsAvailable;
@@ -685,7 +808,22 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const currentAccuracy =
     totalAttemptsSoFar > 0 ? Math.round((foundWords.length / totalAttemptsSoFar) * 100) : 100;
 
+  if (!board && isMystery && mysteryError) {
+    return (
+      <div dir="rtl" className="min-h-dvh flex flex-col items-center justify-center gap-4 p-6 text-center text-white bg-[#021521]">
+        <div className="text-4xl">🧩</div>
+        <p data-testid="mystery-offline-error" className="text-sm font-black max-w-xs leading-relaxed">{mysteryError}</p>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => initGame(false)} className="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">إعادة المحاولة</button>
+          <button type="button" onClick={onExit} className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white font-black text-sm cursor-pointer">رجوع</button>
+        </div>
+      </div>
+    );
+  }
+
   if (!board) return null;
+
+  const visibleHintDefinitions = isMystery ? HINT_DEFINITIONS.filter(h => h.id !== 'FULL_WORD') : HINT_DEFINITIONS;
 
   const totalStageWords = board.wordPlacements.length;
 
@@ -1452,7 +1590,9 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
             <span>
               {statusBanner
                 ? statusBanner
-                : `مرحلة ${levelInfo.levelNumber}/${category.totalLevels} • ${levelInfo.title} - اختر ${totalStageWords} كلمات!`}
+                : isMystery
+                  ? `مرحلة ${levelInfo.levelNumber}/${category.totalLevels} • ${levelInfo.title} - اقرأ التلميح وابحث عن الإجابة!`
+                  : `مرحلة ${levelInfo.levelNumber}/${category.totalLevels} • ${levelInfo.title} - اختر ${totalStageWords} كلمات!`}
             </span>
           </div>
         </div>
@@ -1461,12 +1601,21 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
         {/* ROW 6: REQUIRED WORDS PANEL (الكلمات المطلوبة)                      */}
         {/* ------------------------------------------------------------------- */}
         <div className="max-w-4xl mx-auto">
-          <WordBank
-            wordPlacements={board.wordPlacements}
-            foundWords={foundWords}
-            hintWord={hintPlacement?.word || null}
-            showWordLengths={showWordLengths}
-          />
+          {isMystery ? (
+            <MysteryCluePanel
+              clue={mysteryClue}
+              answerLength={mysteryAnswerLength}
+              lastFound={mysteryLastFound}
+              allDone={mysteryDone}
+            />
+          ) : (
+            <WordBank
+              wordPlacements={board.wordPlacements}
+              foundWords={foundWords}
+              hintWord={hintPlacement?.word || null}
+              showWordLengths={showWordLengths}
+            />
+          )}
         </div>
 
         {/* ------------------------------------------------------------------- */}
@@ -1520,7 +1669,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
                 )}
               </button>
 
-              {HINT_DEFINITIONS.map((h) => (
+              {visibleHintDefinitions.map((h) => (
                 <button
                   key={h.id}
                   type="button"
@@ -1550,6 +1699,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
             foundWords={foundWords}
             onWordSelected={handleWordFound}
             onWordMistake={handleWordMistake}
+            onRemoteSelection={isMystery ? handleMysteryAnswer : undefined}
             hintCell={hintCell}
             hintPlacement={hintPlacement}
             revealedCells={revealedCells}
@@ -1604,7 +1754,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              {HINT_DEFINITIONS.map((h, idx) => (
+              {visibleHintDefinitions.map((h, idx) => (
                 <div
                   key={h.id}
                   className="p-3 rounded-2xl bg-[#051a29] border border-cyan-500/30 hover:border-emerald-400/60 flex items-center justify-between gap-3 transition-all"

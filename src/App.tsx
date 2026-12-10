@@ -831,7 +831,7 @@ export default function App() {
   const [soloReplayTrigger, setSoloReplayTrigger] = useState(0);
 
   const handleNextLevel = () => {
-    const nextNum = Math.min(50, selectedLevelInfo.levelNumber + 1);
+    const nextNum = Math.min(selectedCategory.totalLevels || 50, selectedLevelInfo.levelNumber + 1);
     setSelectedLevelInfo(getLevelConfig(selectedCategory.id, nextNum));
     setResultsData(null);
     setCurrentScreen('GAME_SOLO');

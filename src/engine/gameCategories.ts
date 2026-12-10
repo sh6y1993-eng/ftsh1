@@ -19,6 +19,12 @@ import type {
 } from '../types/game.ts';
 import { normalizeArabicWord } from './wordSearch.ts';
 import { EXTRA_CATEGORY_WORDS } from './extraWordPools.ts';
+import {
+  MYSTERY_TOTAL_LEVELS,
+  getMysteryLevelShape,
+  getMysteryLevelTitle,
+  isMysteryCategory
+} from './mysteryMeta.ts';
 
 export interface OnlineDifficultyConfig {
   id: OnlineDifficulty;
@@ -485,6 +491,21 @@ function getLevelShape(lvl: number): { gridSize: number; wordCount: number } {
 
 // Generates a deterministic, non-repeating list of words across stages for each category
 export function getLevelConfig(categoryId: string, levelNumber: number): LevelInfo {
+  if (isMysteryCategory(categoryId)) {
+    // «المجهول»: the app never holds the answers (they live on the server), so no words are listed here.
+    const safeMystery = Math.max(1, Math.min(MYSTERY_TOTAL_LEVELS, levelNumber));
+    const shape = getMysteryLevelShape(safeMystery);
+    return {
+      levelNumber: safeMystery,
+      title: getMysteryLevelTitle(safeMystery),
+      gridSize: shape.gridSize,
+      wordCount: shape.wordCount,
+      words: [],
+      unlocked: safeMystery === 1,
+      completed: false,
+      stars: 0
+    };
+  }
   const safeLevel = Math.max(1, Math.min(50, levelNumber));
   const categoryData = CATEGORY_WORD_POOLS[categoryId] || CATEGORY_WORD_POOLS.kuwait_heritage;
   const levelIdx = safeLevel - 1;

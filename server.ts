@@ -18,6 +18,20 @@ import {
 } from './src/engine/gameCategories.ts';
 import { generateWordSearchGrid, normalizeArabicWord } from './src/engine/wordSearch.ts';
 import {
+  MYSTERY_CATEGORY_ID,
+  MYSTERY_TOTAL_LEVELS,
+  isMysteryCategory
+} from './src/engine/mysteryMeta.ts';
+import { MYSTERY_QUESTIONS } from './server-data/mysteryQuestions.ts';
+import {
+  MYSTERY_NO_HINT_STAGE_BONUS,
+  evaluateMysteryAnswer,
+  generateValidMysteryBoard,
+  getMysteryStage,
+  mysteryAnswerKey,
+  scoreMysteryAnswer
+} from './server-data/mysteryEngine.ts';
+import {
   type ActiveStageSession,
   buildUnifiedDailyPayloadForUser,
   computeServerHintEffect,
@@ -4934,9 +4948,115 @@ app.post('/api/progress/claim-mission', (req, res) => {
 // ============================================================================
 const ALL_VALID_CATEGORY_IDS = new Set<string>([
   ...CATEGORIES.map(c => c.id),
+  MYSTERY_CATEGORY_ID,
   ...PREMIUM_CATEGORIES.map(c => c.id)
 ]);
 const PREMIUM_CATEGORY_IDS = new Set<string>(PREMIUM_CATEGORIES.map(c => c.id));
+
+// ----------------------------------------------------------------------------
+// «المجهول» (Mystery) — clue-driven stages. The client only ever receives the CURRENT clue text, opaque word tokens
+// and the letter grid. Answers and word coordinates stay on the server until the player finds each answer.
+// ----------------------------------------------------------------------------
+const MYSTERY_QUESTION_BY_ID = new Map(MYSTERY_QUESTIONS.map(q => [q.id, q]));
+
+function seededOrder(length: number, seedText: string): number[] {
+  let h = 2166136261;
+  for (let i = 0; i < seedText.length; i++) h = Math.imul(h ^ seedText.charCodeAt(i), 16777619);
+  const idx = Array.from({ length }, (_, i) => i);
+  for (let i = idx.length - 1; i > 0; i--) {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+    const j = h % (i + 1);
+    [idx[i], idx[j]] = [idx[j], idx[i]];
+  }
+  return idx;
+}
+
+function currentMysteryQuestion(session: ActiveStageSession) {
+  const m = session.mystery;
+  if (!m) return null;
+  const id = m.questionIds[m.currentIndex];
+  return id ? MYSTERY_QUESTION_BY_ID.get(id) || null : null;
+}
+
+function mysteryClueForClient(session: ActiveStageSession) {
+  const m = session.mystery!;
+  const q = currentMysteryQuestion(session);
+  if (!q) return null;
+  return { index: m.currentIndex, total: m.questionIds.length, text: q.clue, token: m.tokens[m.currentIndex] };
+}
+
+function startMysteryStageSession(
+  res: express.Response,
+  cleanUser: string,
+  user: UserRecord,
+  lvlNum: number
+) {
+  if (lvlNum > MYSTERY_TOTAL_LEVELS) {
+    return res.status(400).json({ error: `مراحل المجهول المتاحة حالياً من 1 إلى ${MYSTERY_TOTAL_LEVELS}` });
+  }
+  const stage = getMysteryStage(lvlNum);
+  if (!stage) {
+    return res.status(500).json({ error: 'تعذر تجهيز مرحلة المجهول حالياً' });
+  }
+  const answers = stage.questions.map(q => q.answer);
+  const keys = stage.questions.map(q => mysteryAnswerKey(q));
+  // Safety net: never start a stage whose answers are not all really present in the grid (it regenerates until valid).
+  const generated = generateValidMysteryBoard(answers, stage.gridSize);
+  if (!generated) {
+    return res.status(503).json({ error: 'تعذر توليد شبكة صالحة لهذه المرحلة، حاول مرة أخرى' });
+  }
+
+  const sessionId = `stg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  const tokens = stage.questions.map((_, i) => `m${i + 1}`);
+  const session: ActiveStageSession = {
+    sessionId,
+    username: cleanUser,
+    categoryId: MYSTERY_CATEGORY_ID,
+    levelNumber: lvlNum,
+    gridSize: generated.gridSize,
+    words: keys,
+    grid: generated.grid,
+    secretPlacements: generated.wordPlacements,
+    wordsFound: [],
+    wrongAttempts: 0,
+    hintsUsed: 0,
+    startedAt: Date.now(),
+    freezeBonusSeconds: 0,
+    timeExtendSeconds: 0,
+    doubleBoostActive: false,
+    completed: false,
+    mystery: {
+      questionIds: stage.questions.map(q => q.id),
+      tokens,
+      currentIndex: 0,
+      clueShownAt: Date.now(),
+      hintsOnClue: 0,
+      clueScores: []
+    }
+  };
+  activeStageSessions[sessionId] = session;
+
+  // Opaque placements: no answer text, no coordinates, shuffled so list order/length reveals nothing.
+  const opaque = generated.wordPlacements.map(p => {
+    const qi = keys.indexOf(p.word);
+    return { word: tokens[qi], displayWord: '', cells: [] as { row: number; col: number }[], direction: 'RIGHT_TO_LEFT' as const, color: p.color };
+  });
+  const shuffled = seededOrder(opaque.length, sessionId).map(i => opaque[i]);
+
+  return res.json({
+    success: true,
+    sessionId,
+    categoryId: MYSTERY_CATEGORY_ID,
+    levelNumber: lvlNum,
+    title: `لغز ${lvlNum}`,
+    gridSize: session.gridSize,
+    grid: session.grid,
+    wordPlacements: shuffled,
+    mystery: true,
+    clue: mysteryClueForClient(session),
+    user: sanitizeUserForClient(user)
+  });
+}
 
 app.post('/api/stage/start', (req, res) => {
   const { username, categoryId, levelNumber } = req.body || {};
@@ -4971,6 +5091,10 @@ app.post('/api/stage/start', (req, res) => {
         error: `المرحلة ${lvlNum} مغلقة؛ يجب إكمال المرحلة ${lvlNum - 1} أولاً`
       });
     }
+  }
+
+  if (isMysteryCategory(catId)) {
+    return startMysteryStageSession(res, cleanUser, user, lvlNum);
   }
 
   const levelConfig = getLevelConfig(catId, lvlNum);
@@ -5037,6 +5161,10 @@ app.post('/api/stage/verify-word', (req, res) => {
     return res.status(409).json({ error: 'تم إنهاء هذه الجلسة مسبقاً' });
   }
 
+  if (session.mystery) {
+    return res.status(400).json({ error: 'مراحل المجهول تُجاب عبر مسار الألغاز فقط', code: 'USE_MYSTERY_ANSWER' });
+  }
+
   const matched = verifyWordOnServerBoard(session.grid, session.secretPlacements, word, cells);
   if (!matched) {
     session.wrongAttempts += 1;
@@ -5088,6 +5216,88 @@ app.post('/api/stage/verify-word', (req, res) => {
     color: matched.color,
     wordsFound: session.wordsFound,
     allWordsCompleted: session.wordsFound.length >= session.secretPlacements.length
+  });
+});
+
+app.post('/api/mystery/answer', (req, res) => {
+  const { username, sessionId, cells } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+
+  const session = typeof sessionId === 'string' ? activeStageSessions[sessionId] : undefined;
+  if (!session || !session.mystery) {
+    return res.status(404).json({ error: 'جلسة المجهول غير موجودة أو انتهت صلاحيتها' });
+  }
+  if (session.username !== verified.username) {
+    return res.status(403).json({ error: 'غير مصرح: هذه الجلسة تخص لاعباً آخر' });
+  }
+  if (session.completed) {
+    return res.status(409).json({ error: 'تم إنهاء هذه الجلسة مسبقاً' });
+  }
+
+  const q = currentMysteryQuestion(session);
+  if (!q) {
+    return res.status(409).json({ error: 'لا توجد ألغاز متبقية في هذه المرحلة' });
+  }
+
+  const wrong = () => {
+    session.wrongAttempts += 1;
+    return res.json({ success: true, valid: false, wrongAttempts: session.wrongAttempts });
+  };
+
+  const check = evaluateMysteryAnswer({
+    grid: session.grid,
+    gridSize: session.gridSize,
+    secretPlacements: session.secretPlacements,
+    answer: q.answer,
+    cells
+  });
+  if (!check.valid) return wrong();
+
+  const m = session.mystery;
+  const placement = check.placement;
+  const orderedCells = check.orderedCells;
+  placement.cells = orderedCells;
+  const answerKey = mysteryAnswerKey(q);
+
+  const secondsOnClue = Math.max(0, (Date.now() - m.clueShownAt) / 1000);
+  const wordScore = scoreMysteryAnswer({ difficulty: q.difficulty, secondsOnClue, hintsOnClue: m.hintsOnClue });
+  m.clueScores.push(wordScore);
+  session.wordsFound.push(answerKey);
+
+  // Daily-challenge word counters, same as normal stages
+  const elapsedSeconds = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000) - session.freezeBonusSeconds);
+  const daily = ensureUserDailyChallenges(verified.user);
+  daily.tasks.forEach(task => {
+    if (task.completed) return;
+    if (task.type === 'FIND_WORDS_IN_TIME') {
+      if (elapsedSeconds <= (task.timeLimitSeconds || 180)) task.current = Math.min(task.target, task.current + 1);
+    } else if (task.type === 'FIND_TOTAL_WORDS') {
+      task.current = Math.min(task.target, task.current + 1);
+    }
+    if (task.current >= task.target) task.completed = true;
+  });
+
+  const foundIndex = m.currentIndex;
+  m.currentIndex += 1;
+  m.clueShownAt = Date.now();
+  m.hintsOnClue = 0;
+  saveDatabase(db);
+
+  const allWordsCompleted = m.currentIndex >= m.questionIds.length;
+  res.json({
+    success: true,
+    valid: true,
+    token: m.tokens[foundIndex],
+    displayWord: q.answer,
+    explanation: q.explanation || '',
+    cells: orderedCells,
+    color: placement.color,
+    wordScore,
+    wordsFound: session.wordsFound.length,
+    nextClue: allWordsCompleted ? null : mysteryClueForClient(session),
+    allWordsCompleted,
+    stageBonus: allWordsCompleted && session.hintsUsed === 0 ? MYSTERY_NO_HINT_STAGE_BONUS : 0
   });
 });
 
@@ -5549,6 +5759,14 @@ app.post('/api/hints/use', (req, res) => {
       }
     }
 
+    // «المجهول»: the full-word hint would simply hand over the answer, so it is not available there (nothing is charged).
+    if (session?.mystery && (selectedType === 'FULL_WORD' || (selectedType as string) === 'REVEAL_FULL_WORD')) {
+      return res.status(400).json({
+        error: 'تلميح كشف الكلمة غير متاح في المجهول لأنه يكشف الإجابة مباشرة',
+        code: 'HINT_NOT_ALLOWED_IN_MYSTERY'
+      });
+    }
+
     // The hint balance is server-owned: a client-reported balance (`clientHintsRemaining`) is ignored.
 
     let usedFreeHints = false;
@@ -5564,12 +5782,25 @@ app.post('/api/hints/use', (req, res) => {
     }
 
     let hintEffect: ReturnType<typeof computeServerHintEffect> | undefined;
+    let mysteryAnswerLength: number | undefined;
     if (session && !session.completed) {
       session.hintsUsed += 1;
+      let hintPlacements = session.secretPlacements;
+      if (session.mystery) {
+        session.mystery.hintsOnClue += 1;
+        // Hints always point at the CURRENT clue's answer: put it first among the unfound placements.
+        const curQ = currentMysteryQuestion(session);
+        const curKey = curQ ? mysteryAnswerKey(curQ) : '';
+        const cur = session.secretPlacements.find(p => p.word === curKey);
+        if (cur) {
+          hintPlacements = [cur, ...session.secretPlacements.filter(p => p !== cur)];
+          mysteryAnswerLength = curKey.length;
+        }
+      }
       hintEffect = computeServerHintEffect({
         hintType: selectedType,
         gridSize: session.gridSize,
-        secretPlacements: session.secretPlacements,
+        secretPlacements: hintPlacements,
         alreadyFoundWords: session.wordsFound,
         alreadyRevealedCells: Array.isArray(alreadyRevealedCells) ? alreadyRevealedCells : []
       });
@@ -5591,7 +5822,8 @@ app.post('/api/hints/use', (req, res) => {
       hintsRemaining: user.hintsRemaining,
       coins: user.coins,
       user: sanitizeUserForClient(user),
-      hintEffect,
+      hintEffect:
+        hintEffect && mysteryAnswerLength !== undefined ? { ...hintEffect, currentAnswerLength: mysteryAnswerLength } : hintEffect,
       allWordsCompleted: session ? session.wordsFound.length >= session.secretPlacements.length : false
     });
   } finally {
