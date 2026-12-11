@@ -211,7 +211,7 @@ html.eye-comfort-active .safe-screen {
 }
 @supports (width: 1cqw) {
   .letter-grid-boost [data-cell-row] {
-    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.95) !important;
+    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.78) !important;
   }
 }
 
@@ -228,6 +228,6 @@ html.big-text .letter-grid [data-cell-row] {
 }
 @supports (width: 1cqw) {
   html.big-text .letter-grid:not(.letter-grid-magnified) [data-cell-row] {
-    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.95) !important;
+    font-size: calc((100cqw - (var(--cells) - 1) * var(--gap)) / var(--cells) * 0.85) !important;
   }
 }
