@@ -28,5 +28,5 @@ export function getMysteryLevelShape(levelNumber: number): { gridSize: number; w
 
 /** Stage-title shown on the levels screen (no answer hints). */
 export function getMysteryLevelTitle(levelNumber: number): string {
-  return `لغز ${levelNumber}`;
+  return `المرحلة ${levelNumber}`;
 }
