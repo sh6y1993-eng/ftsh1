@@ -176,6 +176,11 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     const close = (noComments.match(/\}/g) || []).length;
     check('index.css has balanced braces (a broken CSS file fails the Render build)', open === close);
   }
+  {
+    const fts = read('src/components/FitToScreen.tsx');
+    check('FitToScreen: quantized scale + growth hysteresis (+5%) so the page cannot shake back and forth',
+      /Math\.floor\(next \* 100\) \/ 100/.test(fts) && /target - prevScale < 0\.05/.test(fts) && /lockedRef/.test(fts));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
