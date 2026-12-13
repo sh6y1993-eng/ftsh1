@@ -483,10 +483,12 @@ function deterministicShuffle(words: string[], seedInput: number): string[] {
   return arr;
 }
 
-function getLevelShape(lvl: number): { gridSize: number; wordCount: number } {
-  if (lvl >= 31) return { gridSize: 12, wordCount: 9 };
-  if (lvl >= 11) return { gridSize: 10, wordCount: 7 };
-  return { gridSize: 8, wordCount: 5 };
+function getLevelShape(lvl: number): { gridSize: number; wordCount: number; rounds: number; totalWords: number } {
+  // المراحل 1–10: لوحة 8×8 بـ 5 كلمات.
+  // من المرحلة 11: نفس اللوحة (8×8) والحروف بنفس الحجم، لكن على جولتين: 5 كلمات ثم 5 كلمات جديدة.
+  const rounds = lvl >= 11 ? 2 : 1;
+  const wordCount = 5;
+  return { gridSize: 8, wordCount, rounds, totalWords: wordCount * rounds };
 }
 
 // Generates a deterministic, non-repeating list of words across stages for each category
@@ -511,7 +513,7 @@ export function getLevelConfig(categoryId: string, levelNumber: number): LevelIn
   const levelIdx = safeLevel - 1;
   const title = categoryData.titles[levelIdx] || `مرحلة ${safeLevel}`;
 
-  const { gridSize, wordCount } = getLevelShape(safeLevel);
+  const { gridSize, wordCount, rounds, totalWords } = getLevelShape(safeLevel);
   const basePool = deduplicateWordPool([...categoryData.pool, ...(EXTRA_CATEGORY_WORDS[categoryId] || [])]);
   const catSeedBase = categoryId
     .split('')
@@ -531,7 +533,7 @@ export function getLevelConfig(categoryId: string, levelNumber: number): LevelIn
     let offset = 0;
     const startLvl = categoryId === 'kuwait_heritage' ? 2 : 1;
     for (let l = startLvl; l < safeLevel; l++) {
-      offset += getLevelShape(l).wordCount;
+      offset += getLevelShape(l).totalWords;
     }
 
     const firstCyclePool = reservedNorms
@@ -545,9 +547,9 @@ export function getLevelConfig(categoryId: string, levelNumber: number): LevelIn
     if (safeLevel > startLvl) {
       let prevOffset = 0;
       for (let l = startLvl; l < safeLevel - 1; l++) {
-        prevOffset += getLevelShape(l).wordCount;
+        prevOffset += getLevelShape(l).totalWords;
       }
-      const prevCount = getLevelShape(safeLevel - 1).wordCount;
+      const prevCount = getLevelShape(safeLevel - 1).totalWords;
       for (let k = 0; k < prevCount; k++) {
         const gIdx = prevOffset + k;
         const firstLen = firstCyclePool.length;
@@ -568,7 +570,7 @@ export function getLevelConfig(categoryId: string, levelNumber: number): LevelIn
 
     let cursor = offset;
     let guard = 0;
-    while (selectedWords.length < wordCount && guard < basePool.length * 3) {
+    while (selectedWords.length < totalWords && guard < basePool.length * 3) {
       guard++;
       const firstLen = firstCyclePool.length;
       let candidate: string;
@@ -597,6 +599,7 @@ export function getLevelConfig(categoryId: string, levelNumber: number): LevelIn
     title,
     gridSize,
     wordCount,
+    rounds,
     words: selectedWords,
     unlocked: safeLevel === 1,
     completed: false,

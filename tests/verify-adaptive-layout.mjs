@@ -176,6 +176,23 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     const close = (noComments.match(/\}/g) || []).length;
     check('index.css has balanced braces (a broken CSS file fails the Render build)', open === close);
   }
+  {
+    const gcm = await import('../src/engine/gameCategories.ts');
+    const first = gcm.getLevelConfig('kuwait_heritage', 5);
+    const late = gcm.getLevelConfig('food_cuisine', 30);
+    const last = gcm.getLevelConfig('sports_championships', 50);
+    check('Stages 1-10: one 8x8 board with 5 words', first.gridSize === 8 && first.wordCount === 5 && (first.rounds || 1) === 1 && first.words.length === 5);
+    check('Stages 11+: the SAME 8x8 board size (same letter size) with 5 words per round, 2 rounds (10 words total)',
+      late.gridSize === 8 && late.wordCount === 5 && late.rounds === 2 && late.words.length === 10 && last.gridSize === 8 && last.rounds === 2 && last.words.length === 10);
+    check('Two-round stages never repeat a word inside the same stage',
+      new Set(late.words.map(w => w.replace(/[ةه]/g, 'ه'))).size === late.words.length);
+    const srv = read('server.ts');
+    check('Server: round advance builds a NEW board for the next 5 words and returns it sanitized (no coordinates)',
+      /function advanceStageRoundIfNeeded/.test(srv) && /nextRound: \{[\s\S]{0,300}sanitizeWordPlacementsForClient\(session\.secretPlacements, new Set\(\), false\)/.test(srv) && /\.\.\.advanceStageRoundIfNeeded\(session\)/.test(srv));
+    const solo2 = read('src/screens/SoloGameScreen.tsx');
+    check('Client: switches to the next round board (nextRound) and shows the round indicator',
+      /nextRoundData/.test(solo2) && /round-indicator/.test(solo2) && /120 \* totalRounds/.test(solo2));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

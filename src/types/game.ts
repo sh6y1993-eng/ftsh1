@@ -38,6 +38,8 @@ export interface LevelInfo {
   title: string;
   gridSize: number;
   wordCount: number;
+  /** عدد الجولات في المرحلة (كل جولة لوحة 8×8 بـ wordCount كلمات). الافتراضي 1. */
+  rounds?: number;
   words: string[];
   unlocked: boolean;
   completed: boolean;

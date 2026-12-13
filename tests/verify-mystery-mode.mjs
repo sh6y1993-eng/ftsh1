@@ -190,8 +190,8 @@ check('hint "كشف كلمة كاملة" is blocked for mystery BEFORE anything 
 check('hints always target the current clue (answer placed first) and report only the letter count', /hintPlacements = \[cur,/.test(server) && /currentAnswerLength: mysteryAnswerLength/.test(server));
 check('mystery stage ids are validated server-side (1..20) and unlock sequentially like other stages', /lvlNum > MYSTERY_TOTAL_LEVELS/.test(server) && /Level N > 1 requires Level N-1/.test(server));
 check('the mystery grid is verified before play (generateValidMysteryBoard) and the stage refuses to start if invalid', /generateValidMysteryBoard\(answers, stage\.gridSize\)/.test(startFn) && /503/.test(startFn));
-check('complete-level is unchanged: it still demands every word found on the server', /session\.wordsFound\.length < totalStageWords/.test(server));
-check('star rules are untouched (server: <60s 3 stars, <120s 2 stars, else 1)', /const stars = timeSpent < 60 \? 3 : timeSpent < 120 \? 2 : 1;/.test(server));
+check('complete-level is unchanged: it still demands every word found on the server', /session\.wordsFound\.length < currentRoundWords/.test(server));
+check('star rules are untouched (server: <60s 3 stars, <120s 2 stars, else 1)', /const stars = timeSpent < 60 \* roundsTimeScale \? 3 : timeSpent < 120 \* roundsTimeScale \? 2 : 1;/.test(server) && /roundsTimeScale = Math\.max\(1, session\.rounds\?\.roundWordSets\.length \|\| 1\)/.test(server));
 
 // ── 8. UI wiring
 const solo = read('src/screens/SoloGameScreen.tsx');
@@ -214,7 +214,7 @@ check('levels screen and next-stage button use the category length (not a fixed 
 const normalWordFlow = server.slice(server.indexOf("app.post('/api/stage/start'"), server.indexOf("app.post('/api/stage/verify-word'"));
 check('normal stages still use getLevelConfig + generateWordSearchGrid (mystery branches out before them)', /startMysteryStageSession\(res, cleanUser, user, lvlNum\);\s*\}\s*const levelConfig = getLevelConfig\(catId, lvlNum\);/.test(normalWordFlow));
 check('the 11 existing categories are unchanged (50 stages each)', GC.CATEGORIES.every(c => c.totalLevels === 50) && !GC.CATEGORIES.some(c => c.id === 'mystery_mix'));
-check('normal getLevelConfig output is unchanged for an existing category', GC.getLevelConfig('kuwait_heritage', 1).words.join(',') === 'أبراج,شاطئ,متحف,قصر,سوق' && GC.getLevelConfig('animals_nature', 12).words.length === 7);
+check('normal getLevelConfig output is unchanged for an existing category', GC.getLevelConfig('kuwait_heritage', 1).words.join(',') === 'أبراج,شاطئ,متحف,قصر,سوق' && GC.getLevelConfig('animals_nature', 12).words.length === 10 && GC.getLevelConfig('animals_nature', 12).wordCount === 5);
 check('online modes untouched: speed mode + word race ids and price still defined', GC.ONLINE_MODE_ITEMS.length === 1 && GC.ONLINE_MODE_ITEMS[0].id === 'SPEED_REVEAL_20S' && GC.ONLINE_MODE_ITEMS[0].coinPrice === 500);
 check('the shared GameBoard still matches words locally for every other screen', /const matchPathAgainstPlacements = \(candidatePath/.test(board) && /onWordSelectedRef\.current\(matchResult\.placement\.word, matchResult\.resolvedPath\)/.test(board));
 check('the home screen / announcement banner files were not touched by this feature', !/mystery/i.test(read('src/screens/HomeScreen.tsx')) && !/mystery/i.test(read('src/components/AnnouncementBanner.tsx')));

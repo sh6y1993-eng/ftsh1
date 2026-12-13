@@ -5098,7 +5098,14 @@ app.post('/api/stage/start', (req, res) => {
   }
 
   const levelConfig = getLevelConfig(catId, lvlNum);
-  const generated = generateWordSearchGrid(levelConfig.words, levelConfig.gridSize);
+  const roundCount = Math.max(1, levelConfig.rounds || 1);
+  const roundSize = levelConfig.wordCount;
+  const roundWordSets: string[][] = [];
+  for (let r = 0; r < roundCount; r++) {
+    roundWordSets.push(levelConfig.words.slice(r * roundSize, (r + 1) * roundSize));
+  }
+  const firstRoundWords = roundWordSets[0];
+  const generated = generateWordSearchGrid(firstRoundWords, levelConfig.gridSize);
 
   const sessionId = `stg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
   const session: ActiveStageSession = {
@@ -5107,7 +5114,7 @@ app.post('/api/stage/start', (req, res) => {
     categoryId: catId,
     levelNumber: lvlNum,
     gridSize: generated.gridSize,
-    words: levelConfig.words,
+    words: firstRoundWords,
     grid: generated.grid,
     secretPlacements: generated.wordPlacements,
     wordsFound: [],
@@ -5117,7 +5124,8 @@ app.post('/api/stage/start', (req, res) => {
     freezeBonusSeconds: 0,
     timeExtendSeconds: 0,
     doubleBoostActive: false,
-    completed: false
+    completed: false,
+    rounds: roundCount > 1 ? { roundWordSets, roundIndex: 0, previousRoundWords: 0 } : undefined
   };
 
   activeStageSessions[sessionId] = session;
@@ -5139,9 +5147,45 @@ app.post('/api/stage/start', (req, res) => {
     words: session.words,
     grid: session.grid,
     wordPlacements: sanitizedPlacements,
+    roundIndex: 0,
+    totalRounds: roundCount,
     user: sanitizeUserForClient(user)
   });
 });
+
+/**
+ * مراحل الجولتين: لما يخلّص اللاعب كلمات الجولة الحالية، ينتقل السيرفر لجولة جديدة بلوحة جديدة (5 كلمات جديدة).
+ * الجولة الأخيرة تبقى كما هي (allWordsCompleted = true) ليكتمل اعتماد المرحلة عبر /api/progress/complete-level.
+ */
+function advanceStageRoundIfNeeded(session: ActiveStageSession): Record<string, unknown> {
+  const r = session.rounds;
+  if (!r) return {};
+  const done = session.wordsFound.length >= session.secretPlacements.length;
+  const isLast = r.roundIndex >= r.roundWordSets.length - 1;
+  if (!done || isLast) {
+    return { roundIndex: r.roundIndex, totalRounds: r.roundWordSets.length };
+  }
+  r.previousRoundWords += session.secretPlacements.length;
+  r.roundIndex += 1;
+  const nextWords = r.roundWordSets[r.roundIndex];
+  const gen = generateWordSearchGrid(nextWords, session.gridSize);
+  session.words = nextWords;
+  session.grid = gen.grid;
+  session.secretPlacements = gen.wordPlacements;
+  session.wordsFound = [];
+  return {
+    allWordsCompleted: false,
+    roundAdvanced: true,
+    roundIndex: r.roundIndex,
+    totalRounds: r.roundWordSets.length,
+    nextRound: {
+      gridSize: session.gridSize,
+      words: session.words,
+      grid: session.grid,
+      wordPlacements: sanitizeWordPlacementsForClient(session.secretPlacements, new Set(), false)
+    }
+  };
+}
 
 app.post('/api/stage/verify-word', (req, res) => {
   const { username, sessionId, word, cells } = req.body || {};
@@ -5215,7 +5259,8 @@ app.post('/api/stage/verify-word', (req, res) => {
     direction: matched.direction,
     color: matched.color,
     wordsFound: session.wordsFound,
-    allWordsCompleted: session.wordsFound.length >= session.secretPlacements.length
+    allWordsCompleted: session.wordsFound.length >= session.secretPlacements.length,
+    ...advanceStageRoundIfNeeded(session)
   });
 });
 
@@ -5509,12 +5554,14 @@ app.post('/api/progress/complete-level', (req, res) => {
       });
     }
 
-    const totalStageWords = session.secretPlacements.length;
-    if (session.wordsFound.length < totalStageWords) {
+    const currentRoundWords = session.secretPlacements.length;
+    if (session.wordsFound.length < currentRoundWords) {
       return res.status(400).json({
-        error: `لم يتم اكتشاف جميع كلمات المرحلة على الخادم (${session.wordsFound.length}/${totalStageWords})`
+        error: `لم يتم اكتشاف جميع كلمات المرحلة على الخادم (${session.wordsFound.length}/${currentRoundWords})`
       });
     }
+
+    const totalStageWords = (session.rounds?.previousRoundWords || 0) + currentRoundWords;
 
     // Mark session completed atomically before any reward calculation
     session.completed = true;
@@ -5532,13 +5579,14 @@ app.post('/api/progress/complete-level', (req, res) => {
     // Authoritative server-calculated metrics (completely ignores client-supplied stars/score/timeSpent!)
     const rawElapsed = Math.max(1, Math.floor((session.completedAt - session.startedAt) / 1000));
     const timeSpent = Math.max(1, rawElapsed - session.freezeBonusSeconds);
-    const stars = timeSpent < 60 ? 3 : timeSpent < 120 ? 2 : 1;
+    const roundsTimeScale = Math.max(1, session.rounds?.roundWordSets.length || 1);
+    const stars = timeSpent < 60 * roundsTimeScale ? 3 : timeSpent < 120 * roundsTimeScale ? 2 : 1;
     const normalizedAccuracy = Math.max(
       0,
       Math.min(100, Math.round((totalStageWords / Math.max(1, totalStageWords + session.wrongAttempts)) * 100))
     );
     const score = totalStageWords * 100 + stars * 250 + Math.max(0, (180 - timeSpent) * 5);
-    const wordsCount = session.wordsFound.length;
+    const wordsCount = (session.rounds?.previousRoundWords || 0) + session.wordsFound.length;
     const hintsUsed = session.hintsUsed;
 
     let earnedXP = 50 + stars * 20 + Math.max(0, 100 - Math.floor(timeSpent));

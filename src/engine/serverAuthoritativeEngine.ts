@@ -64,6 +64,12 @@ export interface ActiveStageSession {
   doubleBoostActive: boolean;
   completed: boolean;
   completedAt?: number;
+  /** مراحل الجولتين (11+): كل جولة لوحة جديدة. words/grid/secretPlacements/wordsFound تخص الجولة الحالية فقط. */
+  rounds?: {
+    roundWordSets: string[][];
+    roundIndex: number;
+    previousRoundWords: number;
+  };
   /** Only for the «المجهول» category: server-side clue state (the answers never leave the server). */
   mystery?: {
     questionIds: string[];

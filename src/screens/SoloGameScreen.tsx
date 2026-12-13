@@ -99,7 +99,10 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const [showStageDetails, setShowStageDetails] = useState(false);
   const isMystery = isMysteryCategory(category.id);
   // Normal stages: 2 minutes. «المجهول»: thinking time, 45 seconds per clue (the server-side star rules are unchanged).
-  const STAGE_TIME_LIMIT = isMystery ? Math.max(1, levelInfo.wordCount) * 45 : 120;
+  const totalRounds = isMystery ? 1 : Math.max(1, levelInfo.rounds || 1);
+  const STAGE_TIME_LIMIT = isMystery ? Math.max(1, levelInfo.wordCount) * 45 : 120 * totalRounds;
+  const [roundIndex, setRoundIndex] = useState(0);
+  const wordsBeforeRoundRef = useRef(0);
   const [mysteryClue, setMysteryClue] = useState<MysteryClue | null>(null);
   const [mysteryAnswerLength, setMysteryAnswerLength] = useState<number | null>(null);
   const [mysteryLastFound, setMysteryLastFound] = useState<{ word: string; explanation?: string } | null>(null);
@@ -165,6 +168,8 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const initGame = useCallback(
     async (isReplay: boolean = false) => {
       setFoundWords([]);
+      setRoundIndex(0);
+      wordsBeforeRoundRef.current = 0;
       setMistakes(0);
       setHintsUsedCount(0);
       setScore(0);
@@ -243,7 +248,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           }))
         };
       } else {
-        chosenBoard = generateWordSearchGrid(levelInfo.words, levelInfo.gridSize);
+        chosenBoard = generateWordSearchGrid(levelInfo.words.slice(0, levelInfo.wordCount), levelInfo.gridSize);
         stageInitialBoardRef.current = { stageKey, board: chosenBoard };
       }
       setBoard(chosenBoard);
@@ -297,6 +302,12 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
 
     let pts = 100 + word.length * 15;
     let serverVerifiedCells: { row: number; col: number }[] | null = null;
+    let nextRoundData: {
+      gridSize: number;
+      grid: string[][];
+      wordPlacements: GeneratedBoard['wordPlacements'];
+    } | null = null;
+    let serverRoundIndex = roundIndex;
     if (stageSessionId) {
       try {
         const res = await fetch('/api/stage/verify-word', {
@@ -323,6 +334,10 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
             }
             if (Array.isArray(data.cells) && data.cells.length > 0) {
               serverVerifiedCells = data.cells;
+            }
+            if (data.roundAdvanced && data.nextRound && Array.isArray(data.nextRound.grid)) {
+              nextRoundData = data.nextRound;
+              serverRoundIndex = Number(data.roundIndex) || roundIndex + 1;
             }
           }
         }
@@ -390,6 +405,24 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
         });
     }
 
+    // مراحل الجولتين: انتهت جولة وبقيت جولة، نعرض اللوحة الجديدة بدل إنهاء المرحلة
+    if (nextRoundData) {
+      const nr = nextRoundData as { gridSize: number; grid: string[][]; wordPlacements: GeneratedBoard['wordPlacements'] };
+      wordsBeforeRoundRef.current += updated.length;
+      sounds.playVictory();
+      setStatusBanner(`🎉 خلصت الجولة ${serverRoundIndex} من ${totalRounds}! هذي ${nr.wordPlacements.length} كلمات جديدة لتكمل المرحلة`);
+      setTimeout(() => {
+        setBoard({ grid: nr.grid, gridSize: nr.gridSize, wordPlacements: nr.wordPlacements });
+        setFoundWords([]);
+        setRoundIndex(serverRoundIndex);
+        setHintCell(null);
+        setHintPlacement(null);
+        setRevealedCells([]);
+        setDimUnusedCells(false);
+      }, 900);
+      return;
+    }
+
     // Check if stage completed!
     if (board && updated.length >= board.wordPlacements.length) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -397,12 +430,13 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
 
       const star1 = true;
       const star2 = hintsUsedCount === 0;
-      const star3 = seconds < 60;
+      const star3 = seconds < 60 * totalRounds;
       const stars = 1 + (star2 ? 1 : 0) + (star3 ? 1 : 0);
 
-      const totalAttempts = updated.length + mistakes;
+      const totalFound = wordsBeforeRoundRef.current + updated.length;
+      const totalAttempts = totalFound + mistakes;
       const finalAccuracy =
-        totalAttempts > 0 ? Math.round((updated.length / totalAttempts) * 100) : 100;
+        totalAttempts > 0 ? Math.round((totalFound / totalAttempts) * 100) : 100;
 
       const activeSid = stageSessionId;
       setTimeout(() => {
@@ -411,7 +445,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           seconds,
           score + pts,
           finalAccuracy,
-          updated.length,
+          totalFound,
           hintsUsedCount,
           doubleBoostActive,
           activeSid
@@ -1520,7 +1554,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
               <span className="text-amber-400 font-black">⭐ ٣</span>
               <span>أقل من دقيقة</span>
               <span className={seconds < 60 ? 'text-amber-300 font-black' : 'text-rose-400 font-black'}>
-                {seconds < 60 ? `✓ (${Math.max(0, 60 - seconds)}ث متبقية)` : '✗ تجاوزت'}
+                {seconds < 60 * totalRounds ? `✓ (${Math.max(0, 60 * totalRounds - seconds)}ث متبقية)` : '✗ تجاوزت'}
               </span>
             </div>
           </div>
@@ -1601,6 +1635,14 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
         {/* ROW 6: REQUIRED WORDS PANEL (الكلمات المطلوبة)                      */}
         {/* ------------------------------------------------------------------- */}
         <div className="max-w-4xl mx-auto">
+          {!isMystery && totalRounds > 1 && (
+            <div
+              data-testid="round-indicator"
+              className="mb-2 mx-auto w-fit px-4 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/50 text-cyan-200 text-xs font-black"
+            >
+              الجولة {roundIndex + 1} من {totalRounds}
+            </div>
+          )}
           {isMystery ? (
             <MysteryCluePanel
               clue={mysteryClue}
