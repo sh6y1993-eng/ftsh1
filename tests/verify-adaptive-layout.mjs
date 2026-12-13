@@ -196,6 +196,11 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('FitToScreen: quantized scale + growth hysteresis (+5%) so the page cannot shake back and forth',
       /Math\.floor\(next \* 100\) \/ 100/.test(fts) && /target - prevScale < 0\.05/.test(fts) && /lockedRef/.test(fts));
   }
+  {
+    const so = read('src/screens/SoloGameScreen.tsx');
+    check('Rounds follow the server (an old server never shows a fake "round 1 of 2")',
+      /setServerRounds\(Math\.max\(1, Number\(data\.totalRounds\) \|\| 1\)\)/.test(so) && /serverRounds \?\? Math\.max\(1, levelInfo\.rounds/.test(so));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

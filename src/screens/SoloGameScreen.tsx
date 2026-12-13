@@ -99,7 +99,9 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const [showStageDetails, setShowStageDetails] = useState(false);
   const isMystery = isMysteryCategory(category.id);
   // Normal stages: 2 minutes. «المجهول»: thinking time, 45 seconds per clue (the server-side star rules are unchanged).
-  const totalRounds = isMystery ? 1 : Math.max(1, levelInfo.rounds || 1);
+  // عدد الجولات يتبع ما يقوله السيرفر (لو السيرفر قديم وما يعرف الجولات يكون 1 بدل ما تظهر جولة وهمية)
+  const [serverRounds, setServerRounds] = useState<number | null>(null);
+  const totalRounds = isMystery ? 1 : serverRounds ?? Math.max(1, levelInfo.rounds || 1);
   const STAGE_TIME_LIMIT = isMystery ? Math.max(1, levelInfo.wordCount) * 45 : 120 * totalRounds;
   const [roundIndex, setRoundIndex] = useState(0);
   const wordsBeforeRoundRef = useRef(0);
@@ -213,6 +215,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           const data = await res.json();
           if (data.success && data.sessionId && Array.isArray(data.grid)) {
             setStageSessionId(data.sessionId);
+            setServerRounds(Math.max(1, Number(data.totalRounds) || 1));
             if (data.mystery && data.clue) setMysteryClue(data.clue);
             const serverBoard: GeneratedBoard = {
               grid: data.grid,
@@ -236,6 +239,7 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       }
 
       setStageSessionId(null);
+      setServerRounds(1);
       let chosenBoard: GeneratedBoard;
       if (isReplay && tvMode && stageInitialBoardRef.current?.stageKey === stageKey) {
         const original = stageInitialBoardRef.current.board;
