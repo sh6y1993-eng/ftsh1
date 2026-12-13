@@ -20,6 +20,7 @@ import {
   ShieldOff
 } from 'lucide-react';
 import { sounds } from '../utils/audio';
+import { LinkAccountCard } from '../components/LinkAccountCard';
 import { isBigTextEnabled, setBigTextEnabled } from '../utils/bigText';
 import { apiFetch, deletePlayerAccountPermanently } from '../services/supabaseClient';
 
@@ -203,6 +204,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </p>
           </div>
         </div>
+
+        {/* Link account (ربط الحساب) */}
+        <LinkAccountCard user={user} onUpdateUser={onUpdateUser} />
 
         {/* Big Text Mode (الخط الكبير) */}
         <div className="flex items-center justify-between p-4 rounded-2xl bg-slate-950 border border-slate-800" data-testid="big-text-toggle">

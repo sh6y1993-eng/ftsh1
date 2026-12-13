@@ -3130,6 +3130,154 @@ app.post('/api/auth/apple', async (req, res) => {
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------------------
+// ربط الحساب (من الإعدادات): يربط حساب الضيف أو أي حساب بإيميل + كلمة مرور، أو بحساب Apple.
+// حساب الضيف (guest_...) يُنقل بكل تقدمه إلى اسم مستخدم حقيقي، فتنفتح له الأصدقاء والمتجر والحفظ السحابي.
+// ---------------------------------------------------------------------------------------------------------------------
+const LINK_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function isGuestUsername(username: string): boolean {
+  return normalizeUsername(username).startsWith('guest_');
+}
+
+/** Moves a guest record to a real username (same id, same progress). Returns the renamed record. */
+function moveUserRecordToUsername(user: UserRecord, newUsername: string): UserRecord {
+  const oldUsername = user.username;
+  delete db.users[oldUsername];
+  user.username = newUsername;
+  db.users[newUsername] = user;
+  return user;
+}
+
+app.post('/api/auth/link-email', (req, res) => {
+  const { username, email, password, newUsername } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = db.users[verified.username];
+  if (!user || user.id !== verified.userId) {
+    return res.status(404).json({ error: 'المستخدم غير موجود' });
+  }
+
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!LINK_EMAIL_RE.test(cleanEmail) || cleanEmail.length > 120) {
+    return res.status(400).json({ error: 'يرجى إدخال إيميل صحيح' });
+  }
+  if (typeof password !== 'string' || password.trim().length < 6) {
+    return res.status(400).json({ error: 'كلمة المرور لازم تكون 6 خانات على الأقل' });
+  }
+
+  const wasGuest = isGuestUsername(user.username);
+  if (!wasGuest && user.email) {
+    return res.status(409).json({ error: 'حسابك مربوط بإيميل مسبقاً', code: 'ALREADY_LINKED' });
+  }
+  const emailTaken = Object.values(db.users).some(
+    u => u !== user && u.email && u.email.toLowerCase() === cleanEmail
+  );
+  if (emailTaken) {
+    return res.status(409).json({ error: 'هذا الإيميل مربوط بحساب آخر. سجّل الدخول به بدل الربط.', code: 'EMAIL_IN_USE' });
+  }
+
+  let finalUsername = user.username;
+  if (wasGuest) {
+    const wanted = normalizeUsername(typeof newUsername === 'string' ? newUsername : '');
+    if (!wanted || !/^[a-z0-9_]{3,20}$/.test(wanted) || wanted.startsWith('guest_')) {
+      return res.status(400).json({ error: 'اسم المستخدم لازم يكون من 3 إلى 20 حرف إنجليزي أو أرقام أو _' });
+    }
+    const nameMod = checkTextModeration(wanted, 'اسم المستخدم');
+    if (!nameMod.allowed) {
+      return res.status(400).json({ error: nameMod.reason });
+    }
+    if (db.users[wanted] || isTombstonedUsername(wanted)) {
+      return res.status(409).json({ error: 'اسم المستخدم مستخدم مسبقاً، اختر اسماً آخر', code: 'USERNAME_TAKEN' });
+    }
+    finalUsername = wanted;
+  }
+
+  user.email = cleanEmail;
+  user.passwordHash = hashPasswordScrypt(password);
+  user.credentialReviewRequired = undefined;
+  let linked = user;
+  if (wasGuest) {
+    linked = moveUserRecordToUsername(user, finalUsername);
+    if (linked.displayName && /^ضيف فتّشها/.test(linked.displayName)) {
+      linked.displayName = finalUsername;
+    }
+  }
+  ensureUserFields(linked);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(linked);
+  }
+  const authToken = createAuthToken(linked.username, linked.id);
+  res.json({ success: true, authToken, user: sanitizeUserForClient(linked, authToken) });
+});
+
+app.post('/api/auth/link-apple', async (req, res) => {
+  const { username, identityToken, nonce, fullName } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = db.users[verified.username];
+  if (!user || user.id !== verified.userId) {
+    return res.status(404).json({ error: 'المستخدم غير موجود' });
+  }
+
+  let claims;
+  try {
+    claims = await verifyAppleIdentityToken({
+      identityToken: typeof identityToken === 'string' ? identityToken : '',
+      rawNonce: typeof nonce === 'string' ? nonce : undefined
+    });
+  } catch (err: any) {
+    const status = typeof err?.statusCode === 'number' ? err.statusCode : 401;
+    return res.status(status).json({
+      success: false,
+      code: err?.code || 'APPLE_TOKEN_INVALID',
+      error: 'فشل التحقق من حساب Apple، حاول مرة أخرى'
+    });
+  }
+
+  const sub = claims.sub;
+  const wasGuest = isGuestUsername(user.username);
+  if (!wasGuest && user.appleSub) {
+    return res.status(409).json({ error: 'حسابك مربوط بـ Apple مسبقاً', code: 'ALREADY_LINKED' });
+  }
+  const expectedAppleId = `usr_apple_${sub.slice(0, 16)}`;
+  const owner = Object.values(db.users).find(
+    u => u !== user && (u.appleSub === sub || (u.id === expectedAppleId && (!u.appleSub || u.appleSub === sub)))
+  );
+  if (owner) {
+    return res.status(409).json({
+      error: 'حساب Apple هذا مربوط بحساب آخر في اللعبة. سجّل الدخول بـ Apple من صفحة الدخول.',
+      code: 'APPLE_IN_USE'
+    });
+  }
+
+  let linked = user;
+  if (wasGuest) {
+    let wanted = normalizeUsername(`apple_${sub.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 18)}`);
+    while (!wanted || db.users[wanted] || isTombstonedUsername(wanted)) {
+      wanted = normalizeUsername(`apple_${sub.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 14)}_${crypto.randomBytes(2).toString('hex')}`);
+    }
+    linked = moveUserRecordToUsername(user, wanted);
+    const apName = typeof fullName === 'string' ? fullName.trim() : '';
+    if (apName && checkTextModeration(apName, 'الاسم المعروض').allowed && /^ضيف فتّشها/.test(linked.displayName || '')) {
+      linked.displayName = apName;
+    }
+  }
+  linked.appleSub = sub;
+  if (claims.email && !linked.email) {
+    const taken = Object.values(db.users).some(u => u !== linked && u.email && u.email.toLowerCase() === String(claims.email).toLowerCase());
+    if (!taken) linked.email = String(claims.email);
+  }
+  ensureUserFields(linked);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(linked);
+  }
+  const authToken = createAuthToken(linked.username, linked.id);
+  res.json({ success: true, authToken, user: sanitizeUserForClient(linked, authToken) });
+});
+
 // Permanent Account Deletion (Apple App Store Review Guideline 5.1.1(v)):
 // Strictly requires a valid authenticated session token belonging to the account being deleted,
 // records tombstone in deletedUsernames so cloud hydration never resurrects it, and purges Supabase when configured.

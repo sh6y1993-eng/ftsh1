@@ -11,7 +11,9 @@ import App from './App.tsx';
 import './index.css';
 import { startDeviceClassTracking } from './utils/deviceClass.ts';
 import { applyBigText, isBigTextEnabled } from './utils/bigText.ts';
+import { enforceRememberMeOnLaunch } from './utils/rememberMe.ts';
 
+enforceRememberMeOnLaunch();
 startDeviceClassTracking();
 applyBigText(isBigTextEnabled());
 

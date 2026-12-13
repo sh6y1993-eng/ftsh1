@@ -352,6 +352,8 @@ export interface PlayerProfile {
   username: string;
   displayName: string;
   email?: string;
+  /** true لو الحساب مربوط بـ Apple (يحدده السيرفر). */
+  hasAppleLink?: boolean;
   authToken?: string;
   avatar: string;
   level: number;

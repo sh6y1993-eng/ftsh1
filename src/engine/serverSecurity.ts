@@ -431,6 +431,8 @@ export function sanitizeUserForClient<T extends Record<string, any>>(
     ...safeUser
   } = user;
 
+  // the Apple id itself stays on the server; the app only learns whether Apple is linked (for the settings screen)
+  (safeUser as any).hasAppleLink = Boolean(_appleSub) || String((user as any).id || '').startsWith('usr_apple_');
   if (includeToken) {
     (safeUser as any).authToken = includeToken;
   }
