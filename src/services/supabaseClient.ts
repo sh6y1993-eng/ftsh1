@@ -1585,6 +1585,87 @@ export async function deletePlayerAccountPermanently(username: string): Promise<
   return { success: true };
 }
 
+// ============================================================================
+// ربط الحساب من الإعدادات (ضيف ← إيميل أو Apple، أو إضافة طريقة دخول لحساب موجود)
+// ============================================================================
+function applyLinkedAccountResult(previousUsername: string, data: { authToken?: string; user: PlayerProfile }): PlayerProfile {
+  const token = data.authToken || data.user.authToken;
+  const prevKey = normalizeUsernameKey(previousUsername);
+  const newKey = normalizeUsernameKey(data.user.username);
+  try {
+    if (prevKey && prevKey !== newKey) {
+      // the guest record moved to the new username: forget the old guest entry so the app never revives it
+      const map = loadLocalUsersMap();
+      delete map[prevKey];
+      localStorage.setItem(LOCAL_USERS_DB_KEY, JSON.stringify(map));
+      clearStoredAuthToken(prevKey);
+      localStorage.removeItem('fatteshha_guest_id');
+      sessionStorage.removeItem('fatteshha_session_guest_id');
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (token && data.user.username) {
+    saveStoredAuthToken(data.user.username, token);
+  }
+  return saveUserToLocalMap({ ...data.user, authToken: token });
+}
+
+async function postLinkRequest(path: string, body: Record<string, unknown>): Promise<{ authToken?: string; user: PlayerProfile }> {
+  const res = await apiFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+  if (!res.ok || !data?.success || !data?.user) {
+    throw new Error(data?.error || 'تعذر ربط الحساب الآن، حاول مرة أخرى');
+  }
+  return data;
+}
+
+export async function linkAccountWithEmail(params: {
+  currentUsername: string;
+  email: string;
+  password: string;
+  newUsername?: string;
+}): Promise<PlayerProfile> {
+  const data = await postLinkRequest('/api/auth/link-email', {
+    username: params.currentUsername,
+    email: params.email,
+    password: params.password,
+    newUsername: params.newUsername
+  });
+  return applyLinkedAccountResult(params.currentUsername, data);
+}
+
+export async function linkAccountWithApple(currentUsername: string): Promise<{
+  profile?: PlayerProfile;
+  canceled?: boolean;
+  error?: string;
+}> {
+  if (!isNativeIOSApp()) {
+    return { error: 'الربط بحساب Apple متاح من تطبيق الآيفون فقط' };
+  }
+  const nativeRes = await performNativeIOSAppleSignIn();
+  if (nativeRes.canceled) return { canceled: true };
+  if (!nativeRes.success || !nativeRes.data?.identityToken) {
+    return { error: nativeRes.error || 'تعذر فتح شاشة Apple' };
+  }
+  try {
+    const data = await postLinkRequest('/api/auth/link-apple', {
+      username: currentUsername,
+      identityToken: nativeRes.data.identityToken,
+      nonce: nativeRes.data.rawNonce || undefined,
+      fullName: nativeRes.data.fullName || undefined
+    });
+    return { profile: applyLinkedAccountResult(currentUsername, data) };
+  } catch (err: any) {
+    return { error: err?.message || 'تعذر ربط حساب Apple' };
+  }
+}
+
 export async function logoutCurrentAccount(): Promise<void> {
   try {
     localStorage.removeItem('fatteshha_active_user');

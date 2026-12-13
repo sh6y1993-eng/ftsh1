@@ -5,6 +5,7 @@ import { sounds } from '../utils/audio';
 import loginMascotImage from '../assets/images/login_kuwaiti_mascot_1794483388654.jpg';
 import { isNativeIOSApp } from '../utils/iosNative';
 import { checkTextModeration } from '../engine/moderation';
+import { applyRememberMe, getRememberMePreference, getRememberedUsername } from '../utils/rememberMe';
 
 import {
   loginAsGuestAccount,
@@ -45,7 +46,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   // Modal state for "متابعة بإسم المستخدم وكلمة المرور"
   const [showCredentialsModal, setShowCredentialsModal] = useState(false);
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(() => (getRememberMePreference() ? getRememberedUsername() : ''));
   const [password, setPassword] = useState('');
   const [email, setEmail] = useState('');
 
@@ -74,6 +75,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setShowCredentialsModal(false);
       setRecoveryRequired(false);
       setRecoveryCode('');
+      applyRememberMe(true);
       onLoginSuccess(profile);
     } catch (err: any) {
       sounds.playError();
@@ -84,6 +86,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   // Forgot password by e-mail (code sent to the address saved on the account)
+  const [rememberMe, setRememberMe] = useState<boolean>(() => getRememberMePreference());
   const [forgotStep, setForgotStep] = useState<null | 'EMAIL' | 'CODE'>(null);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotCode, setForgotCode] = useState('');
@@ -200,6 +203,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (result.profile) {
       sounds.playVictory();
       setLoading(false);
+      applyRememberMe(true);
       onLoginSuccess(result.profile);
       return;
     }
@@ -256,7 +260,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         });
         sounds.playVictory();
         setShowCredentialsModal(false);
-        onLoginSuccess(newProfile);
+        applyRememberMe(true);
+      onLoginSuccess(newProfile);
       } catch (err: any) {
         sounds.playError();
         setModalError(err?.message || 'تعذر تسجيل الحساب الجديد، يرجى المحاولة مرة أخرى');
@@ -274,6 +279,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (res.status === 'SUCCESS') {
         sounds.playVictory();
         setShowCredentialsModal(false);
+        applyRememberMe(rememberMe, cleanUser);
         onLoginSuccess(res.profile);
         return;
       }
@@ -314,6 +320,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       const guestUser = await loginAsGuestAccount();
       sounds.playVictory();
+      applyRememberMe(true);
       onLoginSuccess(guestUser);
     } catch (err: any) {
       sounds.playError();
@@ -798,6 +805,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="w-full pr-10 pl-3.5 py-3 rounded-xl bg-[#03131d] border border-[#25465c] text-white placeholder-slate-500 text-xs focus:outline-none focus:border-[#a3e635] transition-colors"
                 />
               </div>
+
+              {/* تذكرني */}
+              <label className="flex items-center justify-end gap-2 text-xs font-bold text-slate-200 cursor-pointer select-none" data-testid="remember-me">
+                <span>تذكرني</span>
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="w-4 h-4 accent-[#a3e635]"
+                />
+              </label>
 
               {FORGOT_PASSWORD_ENABLED && !registerStepWithEmail && (
                 <button
