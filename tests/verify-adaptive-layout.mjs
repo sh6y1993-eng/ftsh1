@@ -192,6 +192,9 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     const solo2 = read('src/screens/SoloGameScreen.tsx');
     check('Client: switches to the next round board (nextRound) and shows the round indicator',
       /nextRoundData/.test(solo2) && /round-indicator/.test(solo2) && /120 \* totalRounds/.test(solo2));
+    const fts = read('src/components/FitToScreen.tsx');
+    check('FitToScreen: quantized scale + growth hysteresis (+5%) so the page cannot shake back and forth',
+      /Math\.floor\(next \* 100\) \/ 100/.test(fts) && /target - prevScale < 0\.05/.test(fts) && /lockedRef/.test(fts));
   }
 }
 

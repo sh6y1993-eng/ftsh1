@@ -54,8 +54,14 @@ export const FitToScreen: React.FC<FitToScreenProps> = ({
     inner.style.minHeight = previousMin;
     // Wide viewports (tablet landscape / desktop) are never shrunk: they scroll like a normal page
     let next = window.innerWidth >= maxViewportWidth ? 1 : computeFitScale(outer.clientHeight, natural, minScale);
-    let target = next;
+    // Quantize to 1% steps, and only GROW the page back when there is clearly more room (+5%).
+    // Shrinking changes the page width (and re-wraps text), which makes the content shorter and used to ask for a
+    // slightly bigger scale again: that tiny back-and-forth is what looked like the page "shaking".
+    let target = Math.floor(next * 100) / 100;
     const prevScale = scaleRef.current;
+    if (window.innerWidth < maxViewportWidth && target > prevScale && target - prevScale < 0.05) {
+      target = prevScale;
+    }
     if (lockedRef.current !== null && target > lockedRef.current) target = lockedRef.current;
     if (Math.abs(prevScale - target) >= 0.01) {
       const dir: 1 | -1 = target > prevScale ? 1 : -1;
