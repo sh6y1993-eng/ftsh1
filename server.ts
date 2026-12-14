@@ -517,6 +517,12 @@ function ensureUserFields(user: UserRecord): UserRecord {
     user.granted20kFreeCoins = true;
   }
   if (!user.completedLevels) user.completedLevels = {};
+  // سجلات قديمة خزّنت completedAt رقماً (من أداة منح المراحل): نحوّلها إلى نص تاريخ كما يتوقع التطبيق
+  for (const rec of Object.values(user.completedLevels) as any[]) {
+    if (rec && typeof rec.completedAt === 'number') {
+      rec.completedAt = new Date(rec.completedAt).toISOString();
+    }
+  }
   const completedEntries = Object.values(user.completedLevels);
   user.completedLevelsCount = completedEntries.length;
   user.totalScore = Math.max(
@@ -4782,7 +4788,7 @@ app.post('/api/admin/accounts/grant-levels', (req, res) => {
   for (let n = from; n <= to; n++) {
     const key = `${categoryId}_${n}`;
     if (user.completedLevels[key]) continue;
-    user.completedLevels[key] = { stars, bestTime: 0, score: 0, accuracy: 100, completedAt: now } as any;
+    user.completedLevels[key] = { stars, bestTime: 0, score: 0, accuracy: 100, completedAt: new Date(now).toISOString() } as any;
     added++;
   }
   user.completedLevelsCount = Object.keys(user.completedLevels).length;

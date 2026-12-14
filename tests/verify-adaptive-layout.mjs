@@ -209,6 +209,11 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Profile screen tolerates odd saved stage records (null / text / numeric dates)',
       /rawVal && typeof rawVal === 'object'/.test(prof) && /typeof val\.completedAt === 'string'/.test(prof) && /Number\(val\.bestTime\)/.test(prof));
   }
+  {
+    const srv3 = read('server.ts');
+    check('Admin grant-levels stores completedAt as an ISO string (a number used to crash the profile page)',
+      /completedAt: new Date\(now\)\.toISOString\(\) \} as any/.test(srv3) && /typeof rec\.completedAt === 'number'/.test(srv3));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
