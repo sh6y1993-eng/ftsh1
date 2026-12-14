@@ -201,6 +201,14 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Rounds follow the server (an old server never shows a fake "round 1 of 2")',
       /setServerRounds\(Math\.max\(1, Number\(data\.totalRounds\) \|\| 1\)\)/.test(so) && /serverRounds \?\? Math\.max\(1, levelInfo\.rounds/.test(so));
   }
+  {
+    const app2 = read('src/App.tsx');
+    const prof = read('src/screens/ProfileScreen.tsx');
+    check('A crashing screen shows a friendly error with a way home instead of a blank navy screen (ScreenErrorBoundary)',
+      /<ScreenErrorBoundary resetKey=\{currentScreen\}/.test(app2) && /getDerivedStateFromError/.test(read('src/components/ScreenErrorBoundary.tsx')));
+    check('Profile screen tolerates odd saved stage records (null / text / numeric dates)',
+      /rawVal && typeof rawVal === 'object'/.test(prof) && /typeof val\.completedAt === 'string'/.test(prof) && /Number\(val\.bestTime\)/.test(prof));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

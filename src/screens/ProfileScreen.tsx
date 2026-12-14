@@ -175,7 +175,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     const rawMap = user.completedLevels || {};
     const entries = Object.entries(rawMap);
 
-    const parsed: ParsedStageMetric[] = entries.map(([key, val], idx) => {
+    const parsed: ParsedStageMetric[] = entries.map(([key, rawVal], idx) => {
+      // بيانات قديمة أو غريبة (قيمة فاضية أو نص) ما لازم تعطل الصفحة كلها
+      const val: any = rawVal && typeof rawVal === 'object' ? rawVal : {};
       const lastUnderscore = key.lastIndexOf('_');
       const catId = lastUnderscore > -1 ? key.substring(0, lastUnderscore) : 'kuwait_heritage';
       const lvlNum = lastUnderscore > -1 ? parseInt(key.substring(lastUnderscore + 1), 10) || 1 : idx + 1;
@@ -185,7 +187,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       const levelCfg = getLevelConfig(catId, lvlNum);
       const wordCount = levelCfg.wordCount || 5;
 
-      const bestTime = Math.max(5, val.bestTime || 45);
+      const bestTime = Math.max(5, Number(val.bestTime) || 45);
       const derivedAccuracy =
         typeof val.accuracy === 'number'
           ? val.accuracy
@@ -201,14 +203,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         levelNumber: lvlNum,
         stageLabel: `${categoryName} - مرحلة ${lvlNum}`,
         shortLabel: `م${idx + 1} (#${lvlNum})`,
-        stars: val.stars || 1,
+        stars: Number(val.stars) || 1,
         bestTime,
-        score: val.score || 500,
+        score: Number(val.score) || 500,
         accuracy: derivedAccuracy,
         wordCount,
         wordsPerMinute,
         secondsPerWord,
-        completedAt: val.completedAt || ''
+        completedAt: typeof val.completedAt === 'string' ? val.completedAt : ''
       };
     });
 
@@ -1392,7 +1394,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {(user.friends || []).map(friendKey => {
                       const cleanKey = String(friendKey).toLowerCase();
-                      const matchedPlayer = allPlayers.find(p => p.username.toLowerCase() === cleanKey);
+                      const matchedPlayer = allPlayers.find(p => String(p?.username || "").toLowerCase() === cleanKey);
                       const fr: FriendProfileSummary = {
                         id: matchedPlayer?.id || `usr_${cleanKey}`,
                         username: matchedPlayer?.username || String(friendKey),

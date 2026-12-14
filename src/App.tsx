@@ -28,6 +28,7 @@ import { OnlineLobbyScreen } from './screens/OnlineLobbyScreen';
 import { OnlineGameScreen } from './screens/OnlineGameScreen';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
+import { ScreenErrorBoundary } from './components/ScreenErrorBoundary';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { DailyChallengeScreen } from './screens/DailyChallengeScreen';
 import { AdminModerationScreen } from './screens/AdminModerationScreen';
@@ -906,6 +907,7 @@ export default function App() {
 
       {/* Screen Router */}
       <main className={isFullScreenHub ? 'flex-1' : 'flex-1 pb-10'}>
+        <ScreenErrorBoundary resetKey={currentScreen} onGoHome={() => setCurrentScreen(activeProfile ? 'HOME' : 'AUTH')}>
         {currentScreen === 'SPLASH' && (
           <SplashScreen
             onStart={(screen) => {
@@ -1104,6 +1106,7 @@ export default function App() {
             onBack={() => setCurrentScreen(activeProfile ? 'HOME' : 'AUTH')}
           />
         )}
+        </ScreenErrorBoundary>
       </main>
 
       {/* Global friend-request toast (visible on any screen; the red badge on Home keeps it until it is handled) */}
