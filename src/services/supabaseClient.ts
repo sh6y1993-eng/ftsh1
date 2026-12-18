@@ -1625,6 +1625,19 @@ async function postLinkRequest(path: string, body: Record<string, unknown>): Pro
   return data;
 }
 
+/** اللاعب اسمه المعروض «ضيف فتّشها …» (اسم افتراضي) ويحتاج يختار اسم حقيقي */
+export function hasDefaultGuestDisplayName(profile?: { displayName?: string } | null): boolean {
+  return /^\s*ضيف\s*فت/.test(String(profile?.displayName || ''));
+}
+
+export async function changeDisplayName(currentUsername: string, displayName: string): Promise<PlayerProfile> {
+  const data = await postLinkRequest('/api/profile/set-display-name', {
+    username: currentUsername,
+    displayName
+  });
+  return applyLinkedAccountResult(currentUsername, data);
+}
+
 export async function linkAccountWithEmail(params: {
   currentUsername: string;
   email: string;

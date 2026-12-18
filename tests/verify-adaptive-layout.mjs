@@ -221,6 +221,15 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Settings page does not use .safe-screen (its padding shorthand wiped the side padding and doubled the top gap)',
       !/className="safe-screen/.test(set) && /data-testid="settings-screen"/.test(set) && /safe-area-inset-bottom/.test(set));
   }
+  {
+    const srv = read('server.ts');
+    const app = read('src/App.tsx');
+    const cli = read('src/services/supabaseClient.ts');
+    check('Server has /api/profile/set-display-name that rejects "ضيف فتّشها" names and runs moderation',
+      /\/api\/profile\/set-display-name/.test(srv) && /GUEST_DISPLAY_NAME_RE\.test\(clean\)/.test(srv) && /checkTextModeration\(clean/.test(srv));
+    check('Client detects the default guest name and the prompt is mandatory (no close button) on HOME',
+      /hasDefaultGuestDisplayName/.test(cli) && /<GuestNamePrompt/.test(app) && !/onClose|إغلاق|لاحقاً/.test(read('src/components/GuestNamePrompt.tsx')));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

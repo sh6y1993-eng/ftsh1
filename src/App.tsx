@@ -29,6 +29,7 @@ import { OnlineGameScreen } from './screens/OnlineGameScreen';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { ScreenErrorBoundary } from './components/ScreenErrorBoundary';
+import { GuestNamePrompt } from './components/GuestNamePrompt';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { DailyChallengeScreen } from './screens/DailyChallengeScreen';
 import { AdminModerationScreen } from './screens/AdminModerationScreen';
@@ -51,7 +52,8 @@ import {
   apiFetch,
   purgeLocalAccountData,
   ACCOUNT_NOT_FOUND_EVENT,
-  isPasswordSetupRequired
+  isPasswordSetupRequired,
+  hasDefaultGuestDisplayName
 } from './services/supabaseClient';
 import { SetNewPasswordDialog } from './components/SetNewPasswordDialog';
 import {
@@ -907,6 +909,9 @@ export default function App() {
 
       {/* Screen Router */}
       <main className={isFullScreenHub ? 'flex-1' : 'flex-1 pb-10'}>
+        {activeProfile && currentScreen === 'HOME' && hasDefaultGuestDisplayName(activeProfile) && (
+          <GuestNamePrompt user={activeProfile} onUpdated={handleSelectActiveProfile} />
+        )}
         <ScreenErrorBoundary resetKey={currentScreen} onGoHome={() => setCurrentScreen(activeProfile ? 'HOME' : 'AUTH')}>
         {currentScreen === 'SPLASH' && (
           <SplashScreen

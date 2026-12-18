@@ -3218,6 +3218,37 @@ app.post('/api/auth/link-email', (req, res) => {
   res.json({ success: true, authToken, user: sanitizeUserForClient(linked, authToken) });
 });
 
+// تغيير الاسم المعروض (مطلوب من لاعبي «ضيف فتّشها» عشان يختارون اسم لاعب حقيقي)
+const GUEST_DISPLAY_NAME_RE = /^\s*ضيف\s*فت/;
+app.post('/api/profile/set-display-name', (req, res) => {
+  const { username, displayName } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = db.users[verified.username];
+  if (!user || user.id !== verified.userId) {
+    return res.status(404).json({ error: 'المستخدم غير موجود' });
+  }
+  const clean = typeof displayName === 'string' ? displayName.replace(/\s+/g, ' ').trim() : '';
+  if (clean.length < 2 || clean.length > 20) {
+    return res.status(400).json({ error: 'الاسم لازم يكون من حرفين إلى 20 حرف' });
+  }
+  if (GUEST_DISPLAY_NAME_RE.test(clean) || /^guest_/i.test(clean)) {
+    return res.status(400).json({ error: 'اختر اسم لاعب حقيقي غير «ضيف فتّشها»' });
+  }
+  const mod = checkTextModeration(clean, 'الاسم المعروض');
+  if (!mod.allowed) {
+    return res.status(400).json({ error: mod.reason || 'الاسم غير مسموح، اختر اسماً آخر' });
+  }
+  user.displayName = clean;
+  ensureUserFields(user);
+  saveDatabase(db);
+  if (db === prodDb && !isTestDbRequest(req)) {
+    void syncProductionUserToSupabase(user);
+  }
+  const authToken = createAuthToken(user.username, user.id);
+  res.json({ success: true, authToken, user: sanitizeUserForClient(user, authToken) });
+});
+
 app.post('/api/auth/link-apple', async (req, res) => {
   const { username, identityToken, nonce, fullName } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
