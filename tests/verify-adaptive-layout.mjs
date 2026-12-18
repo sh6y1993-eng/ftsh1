@@ -214,6 +214,13 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Admin grant-levels stores completedAt as an ISO string (a number used to crash the profile page)',
       /completedAt: new Date\(now\)\.toISOString\(\) \} as any/.test(srv3) && /typeof rec\.completedAt === 'number'/.test(srv3));
   }
+  {
+    const nav = read('src/components/Navbar.tsx');
+    const set = read('src/screens/SettingsScreen.tsx');
+    check('Navbar keeps clear of the iPhone status bar / Dynamic Island (safe-area top padding)', /paddingTop: 'calc\(env\(safe-area-inset-top, 0px\) \+ 0\.75rem\)'/.test(nav));
+    check('Settings page does not use .safe-screen (its padding shorthand wiped the side padding and doubled the top gap)',
+      !/className="safe-screen/.test(set) && /data-testid="settings-screen"/.test(set) && /safe-area-inset-bottom/.test(set));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
