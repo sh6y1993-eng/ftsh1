@@ -230,6 +230,11 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Client detects the default guest name and the prompt is mandatory (no close button) on HOME',
       /hasDefaultGuestDisplayName/.test(cli) && /<GuestNamePrompt/.test(app) && !/onClose|إغلاق|لاحقاً/.test(read('src/components/GuestNamePrompt.tsx')));
   }
+  {
+    const auth = read('src/screens/AuthScreen.tsx');
+    check('Guest login asks for a name before entering (name screen shown while the guest still has the default name)',
+      /setPendingGuest\(guestUser\)/.test(auth) && /<GuestNamePrompt/.test(auth) && /hasDefaultGuestDisplayName\(guestUser\)/.test(auth));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

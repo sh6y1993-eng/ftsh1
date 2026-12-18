@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { PlayerProfile, ScreenState } from '../types/game';
+import { GuestNamePrompt } from '../components/GuestNamePrompt';
 import { X, Lock, User, Mail, KeyRound } from 'lucide-react';
 import { sounds } from '../utils/audio';
 import loginMascotImage from '../assets/images/login_kuwaiti_mascot_1794483388654.jpg';
@@ -9,6 +10,7 @@ import { applyRememberMe, getRememberMePreference, getRememberedUsername } from 
 
 import {
   loginAsGuestAccount,
+  hasDefaultGuestDisplayName,
   signInWithRealGoogleOAuth,
   signInWithAppleOAuth,
   loginWithUsernameAndPassword,
@@ -36,6 +38,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   initialError = ''
 }) => {
   const [loading, setLoading] = useState(false);
+  const [pendingGuest, setPendingGuest] = useState<PlayerProfile | null>(null);
   const [error, setError] = useState(initialError);
 
   React.useEffect(() => {
@@ -319,8 +322,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     try {
       const guestUser = await loginAsGuestAccount();
-      sounds.playVictory();
       applyRememberMe(true);
+      if (hasDefaultGuestDisplayName(guestUser)) {
+        // اللاعب لسا ما اختار اسم: نطلب منه يكتب اسمه قبل الدخول
+        setPendingGuest(guestUser);
+        return;
+      }
+      sounds.playVictory();
       onLoginSuccess(guestUser);
     } catch (err: any) {
       sounds.playError();
@@ -348,6 +356,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       dir="rtl"
       className="safe-screen min-h-dvh w-full bg-[#02131e] flex flex-col items-center justify-between overflow-y-auto overflow-x-hidden select-none relative"
     >
+      {pendingGuest && (
+        <GuestNamePrompt
+          user={pendingGuest}
+          onUpdated={(profile) => {
+            sounds.playVictory();
+            setPendingGuest(null);
+            onLoginSuccess(profile);
+          }}
+        />
+      )}
       {/* ===================================================================== */}
       {/* BACKGROUND DECORATIONS: KUWAIT CITY SKYLINE & WAVING FLAGS            */}
       {/* ===================================================================== */}
