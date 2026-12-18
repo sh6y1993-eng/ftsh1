@@ -221,6 +221,12 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Settings page does not use .safe-screen (its padding shorthand wiped the side padding and doubled the top gap)',
       !/className="safe-screen/.test(set) && /data-testid="settings-screen"/.test(set) && /safe-area-inset-bottom/.test(set));
   }
+  {
+    const srv = read('server.ts');
+    check('Admin can list/delete empty "ضيف فتّشها" accounts; server re-checks xp=0/no levels/no email before deleting',
+      /empty-guests'/.test(srv) && /empty-guests\/delete/.test(srv) && /isEmptyGuestNamedAccount\(u\) && \(!only/.test(srv)
+      && /<EmptyGuestsPanel/.test(read('src/screens/AdminModerationScreen.tsx')));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
