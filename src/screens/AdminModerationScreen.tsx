@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { PlayerReport, ReportStatus } from '../types/game';
 import { apiFetch } from '../services/supabaseClient';
 import { ImportedAccountReviewsPanel } from '../components/ImportedAccountReviewsPanel';
+import { EmptyGuestsPanel } from '../components/EmptyGuestsPanel';
 import {
   ShieldCheck,
   ArrowRight,
@@ -485,6 +486,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
           </div>
 
           <ImportedAccountReviewsPanel adminToken={adminToken} onAction={() => fetchReports(adminToken)} />
+          <EmptyGuestsPanel adminToken={adminToken} />
 
           {/* Audit Log */}
           {auditLog.length > 0 && (

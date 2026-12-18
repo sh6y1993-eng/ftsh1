@@ -4800,6 +4800,65 @@ app.get('/api/admin/accounts/lookup', (req, res) => {
   });
 });
 
+// حسابات «ضيف فتّشها» الفاضية (xp = 0، بدون مراحل، بدون إيميل أو Apple): قائمة + حذف
+function isEmptyGuestNamedAccount(u: UserRecord): boolean {
+  if (!u || !/^\s*ضيف\s*فت/.test(String(u.displayName || ''))) return false;
+  if ((Number(u.xp) || 0) !== 0) return false;
+  if (Object.keys(u.completedLevels || {}).length > 0) return false;
+  if (u.email || u.appleSub) return false;
+  return true;
+}
+
+app.get('/api/admin/accounts/empty-guests', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const items = Object.values(db.users)
+    .filter(isEmptyGuestNamedAccount)
+    .map(u => ({
+      username: u.username,
+      userId: u.id,
+      displayName: u.displayName,
+      coins: Number((u as any).coins) || 0,
+      lastSeen: userLastSeen.get(normalizeUsername(u.username)) || null
+    }));
+  res.json({ success: true, count: items.length, items: items.slice(0, 500) });
+});
+
+app.post('/api/admin/accounts/empty-guests/delete', async (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  if (req.body?.confirm !== 'DELETE-EMPTY-GUESTS') {
+    return res.status(400).json({ success: false, error: 'التأكيد مطلوب' });
+  }
+  const only: string[] | null = Array.isArray(req.body?.usernames)
+    ? req.body.usernames.map((x: any) => normalizeUsername(String(x)))
+    : null;
+  const targets = Object.values(db.users).filter(
+    u => isEmptyGuestNamedAccount(u) && (!only || only.includes(normalizeUsername(u.username)))
+  );
+  if (!Array.isArray(db.deletedUsernames)) db.deletedUsernames = [];
+  const keys = new Set(targets.map(u => normalizeUsername(u.username)));
+  for (const u of targets) {
+    const key = normalizeUsername(u.username);
+    if (!db.deletedUsernames.some(d => normalizeUsername(d) === key)) db.deletedUsernames.push(key);
+    delete db.users[key];
+    userLastSeen.delete(key);
+  }
+  Object.values(db.users).forEach(o => {
+    if (Array.isArray(o.friends)) o.friends = o.friends.filter(f => !keys.has(normalizeUsername(f)));
+    if (Array.isArray(o.blockedUsers)) o.blockedUsers = o.blockedUsers.filter(b => !keys.has(normalizeUsername(b)));
+    if (Array.isArray(o.incomingFriendRequests)) o.incomingFriendRequests = o.incomingFriendRequests.filter(r => !keys.has(normalizeUsername(r?.username)));
+    if (Array.isArray(o.outgoingFriendRequests)) o.outgoingFriendRequests = o.outgoingFriendRequests.filter(r => !keys.has(normalizeUsername(r?.username)));
+  });
+  saveDatabase(db);
+  let supabaseDeleted = 0;
+  if (db === prodDb && !isTestDbRequest(req)) {
+    for (const key of keys) {
+      const r = await deleteProductionUserFromSupabase(key).catch(() => null);
+      if (r && (r as any).deleted) supabaseDeleted++;
+    }
+  }
+  res.json({ success: true, deleted: keys.size, supabaseDeleted });
+});
+
 app.post('/api/admin/accounts/grant-levels', (req, res) => {
   if (!requireAdminSessionOrReply(req, res)) return;
   const target = findReviewTarget(res, req.body);
