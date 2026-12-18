@@ -234,6 +234,9 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     const auth = read('src/screens/AuthScreen.tsx');
     check('Guest login asks for a name before entering (name screen shown while the guest still has the default name)',
       /setPendingGuest\(guestUser\)/.test(auth) && /<GuestNamePrompt/.test(auth) && /hasDefaultGuestDisplayName\(guestUser\)/.test(auth));
+  }
+  {
+    const srv = read('server.ts');
     check('Admin can list/delete empty "ضيف فتّشها" accounts; server re-checks xp=0/no levels/no email before deleting',
       /empty-guests'/.test(srv) && /empty-guests\/delete/.test(srv) && /isEmptyGuestNamedAccount\(u\) && \(!only/.test(srv)
       && /<EmptyGuestsPanel/.test(read('src/screens/AdminModerationScreen.tsx')));
