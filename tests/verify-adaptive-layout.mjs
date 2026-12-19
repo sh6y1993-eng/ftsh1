@@ -253,6 +253,11 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     check('Name is always saved on the server (no device-only copy); local-only quick profiles are repaired with a real server guest account',
       /changeDisplayName\(profile: PlayerProfile/.test(cli6) && !/saveLocally/.test(cli6) && /res\.status === 400 && data\?\.error/.test(cli6) && /allowRepair/.test(cli6));
   }
+  {
+    const cli7 = read('src/services/supabaseClient.ts');
+    check('Name save sends the player\'s own token explicitly (login screen has no active session for apiFetch to use)',
+      /const ownToken = profile\.authToken \|\| getStoredAuthToken\(profile\.username\)/.test(cli7) && /headers: authHeaders/.test(cli7));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

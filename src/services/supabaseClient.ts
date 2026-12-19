@@ -1647,10 +1647,17 @@ export function isGuestLoginInFlight(): boolean {
  */
 export async function changeDisplayName(profile: PlayerProfile, displayName: string, allowRepair = true): Promise<PlayerProfile> {
   let res: Response;
+  // On the login screen nobody is "active" yet, so apiFetch has no token to attach: send this player's own token explicitly
+  const ownToken = profile.authToken || getStoredAuthToken(profile.username) || '';
+  const authHeaders: Record<string, string> = { 'Content-Type': 'application/json', 'x-user-id': profile.username };
+  if (ownToken) {
+    authHeaders['Authorization'] = `Bearer ${ownToken}`;
+    authHeaders['x-auth-token'] = ownToken;
+  }
   try {
     res = await apiFetch('/api/profile/set-display-name', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ username: profile.username, displayName })
     });
   } catch {
