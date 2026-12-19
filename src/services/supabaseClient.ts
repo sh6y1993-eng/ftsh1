@@ -1637,8 +1637,15 @@ export function isGuestLoginInFlight(): boolean {
   return guestLoginInFlight;
 }
 
-export async function changeDisplayName(profile: PlayerProfile, displayName: string): Promise<PlayerProfile> {
-  const saveLocally = () => saveUserToLocalMap({ ...profile, displayName });
+/**
+ * Saves the player's chosen name ON THE SERVER (the single source of truth: friends, rooms, leaderboard all read it).
+ * There is no device-only fallback: a name that only lives on one phone would differ from what other players see.
+ *  - server accepts            -> saved, local copy refreshed
+ *  - server refuses the name   -> the reason is shown (bad word / wrong length / reserved)
+ *  - account unknown to server -> (old anonymous quick profile) a real server guest account is created, then the name is saved
+ *  - no connection / server error -> clear retry message, nothing is changed
+ */
+export async function changeDisplayName(profile: PlayerProfile, displayName: string, allowRepair = true): Promise<PlayerProfile> {
   let res: Response;
   try {
     res = await apiFetch('/api/profile/set-display-name', {
@@ -1647,20 +1654,22 @@ export async function changeDisplayName(profile: PlayerProfile, displayName: str
       body: JSON.stringify({ username: profile.username, displayName })
     });
   } catch {
-    return saveLocally(); // no network: keep the name on this phone
+    throw new Error('تعذر الاتصال بالإنترنت، تأكد من الشبكة وحاول مرة أخرى');
   }
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
   if (res.ok && data?.success && data?.user) {
     return applyLinkedAccountResult(profile.username, data);
   }
-  // the name itself was refused (bad word, reserved name, wrong length): show the reason
   if (res.status === 400 && data?.error) {
     throw new Error(data.error);
   }
-  // old server without this route, or an account that only exists on this phone: keep the name on the device,
-  // exactly like the profile screen does
-  return saveLocally();
+  if ((res.status === 401 || res.status === 404) && allowRepair && ct.includes('application/json')) {
+    // the account only existed on this phone (old anonymous quick profile): give it a real server record, then retry once
+    const guest = await loginAsGuestAccount();
+    return changeDisplayName(guest, displayName, false);
+  }
+  throw new Error('السيرفر غير متاح الآن، حاول بعد قليل');
 }
 
 export async function linkAccountWithEmail(params: {

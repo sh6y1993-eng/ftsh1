@@ -250,8 +250,8 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
   }
   {
     const cli6 = read('src/services/supabaseClient.ts');
-    check('Name prompt never dead-ends: if the server route is missing / account is local-only the name is saved on the device',
-      /changeDisplayName\(profile: PlayerProfile/.test(cli6) && /return saveLocally\(\)/.test(cli6) && /res\.status === 400 && data\?\.error/.test(cli6));
+    check('Name is always saved on the server (no device-only copy); local-only quick profiles are repaired with a real server guest account',
+      /changeDisplayName\(profile: PlayerProfile/.test(cli6) && !/saveLocally/.test(cli6) && /res\.status === 400 && data\?\.error/.test(cli6) && /allowRepair/.test(cli6));
   }
 }
 
