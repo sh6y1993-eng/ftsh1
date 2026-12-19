@@ -23,7 +23,7 @@ export function GuestNamePrompt({ user, onUpdated }: Props) {
     setBusy(true);
     setError('');
     try {
-      const updated = await changeDisplayName(user.username, clean);
+      const updated = await changeDisplayName(user, clean);
       onUpdated(updated);
     } catch (err: any) {
       setError(err?.message || 'تعذر حفظ الاسم، حاول مرة أخرى');

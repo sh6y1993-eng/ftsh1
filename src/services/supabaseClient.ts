@@ -1637,12 +1637,30 @@ export function isGuestLoginInFlight(): boolean {
   return guestLoginInFlight;
 }
 
-export async function changeDisplayName(currentUsername: string, displayName: string): Promise<PlayerProfile> {
-  const data = await postLinkRequest('/api/profile/set-display-name', {
-    username: currentUsername,
-    displayName
-  });
-  return applyLinkedAccountResult(currentUsername, data);
+export async function changeDisplayName(profile: PlayerProfile, displayName: string): Promise<PlayerProfile> {
+  const saveLocally = () => saveUserToLocalMap({ ...profile, displayName });
+  let res: Response;
+  try {
+    res = await apiFetch('/api/profile/set-display-name', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: profile.username, displayName })
+    });
+  } catch {
+    return saveLocally(); // no network: keep the name on this phone
+  }
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+  if (res.ok && data?.success && data?.user) {
+    return applyLinkedAccountResult(profile.username, data);
+  }
+  // the name itself was refused (bad word, reserved name, wrong length): show the reason
+  if (res.status === 400 && data?.error) {
+    throw new Error(data.error);
+  }
+  // old server without this route, or an account that only exists on this phone: keep the name on the device,
+  // exactly like the profile screen does
+  return saveLocally();
 }
 
 export async function linkAccountWithEmail(params: {

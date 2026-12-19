@@ -248,6 +248,11 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
       /isGuestLoginInFlight\(\)/.test(app5) && /guestLoginInFlight = true/.test(cli5) && /is_anonymous/.test(app5));
     check('Default-name detection also covers "لاعب" / "لاعب فتّشها"', /لاعب\\s\*فت\|لاعب\\s\*\$/.test(cli5));
   }
+  {
+    const cli6 = read('src/services/supabaseClient.ts');
+    check('Name prompt never dead-ends: if the server route is missing / account is local-only the name is saved on the device',
+      /changeDisplayName\(profile: PlayerProfile/.test(cli6) && /return saveLocally\(\)/.test(cli6) && /res\.status === 400 && data\?\.error/.test(cli6));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
