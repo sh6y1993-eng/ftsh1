@@ -241,6 +241,13 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
       /empty-guests'/.test(srv) && /empty-guests\/delete/.test(srv) && /isEmptyGuestNamedAccount\(u\) && \(!only/.test(srv)
       && /<EmptyGuestsPanel/.test(read('src/screens/AdminModerationScreen.tsx')));
   }
+  {
+    const app5 = read('src/App.tsx');
+    const cli5 = read('src/services/supabaseClient.ts');
+    check('Anonymous Supabase listener never jumps over the guest name screen (guest-login-in-flight flag + guest session kept)',
+      /isGuestLoginInFlight\(\)/.test(app5) && /guestLoginInFlight = true/.test(cli5) && /is_anonymous/.test(app5));
+    check('Default-name detection also covers "لاعب" / "لاعب فتّشها"', /لاعب\\s\*فت\|لاعب\\s\*\$/.test(cli5));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

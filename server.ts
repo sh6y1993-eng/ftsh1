@@ -3219,7 +3219,7 @@ app.post('/api/auth/link-email', (req, res) => {
 });
 
 // تغيير الاسم المعروض (مطلوب من لاعبي «ضيف فتّشها» عشان يختارون اسم لاعب حقيقي)
-const GUEST_DISPLAY_NAME_RE = /^\s*ضيف\s*فت/;
+const GUEST_DISPLAY_NAME_RE = /^\s*(ضيف\s*فت|لاعب\s*فت)/;
 app.post('/api/profile/set-display-name', (req, res) => {
   const { username, displayName } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);

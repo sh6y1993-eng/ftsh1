@@ -1627,7 +1627,14 @@ async function postLinkRequest(path: string, body: Record<string, unknown>): Pro
 
 /** اللاعب اسمه المعروض «ضيف فتّشها …» (اسم افتراضي) ويحتاج يختار اسم حقيقي */
 export function hasDefaultGuestDisplayName(profile?: { displayName?: string } | null): boolean {
-  return /^\s*ضيف\s*فت/.test(String(profile?.displayName || ''));
+  return /^\s*(ضيف\s*فت|لاعب\s*فت|لاعب\s*$)/.test(String(profile?.displayName || ''));
+}
+
+// True while the «متابعة كضيف» flow is running: the Supabase anonymous-session listener in App.tsx must not
+// jump to HOME with its own quick profile (that skipped the name screen).
+let guestLoginInFlight = false;
+export function isGuestLoginInFlight(): boolean {
+  return guestLoginInFlight;
 }
 
 export async function changeDisplayName(currentUsername: string, displayName: string): Promise<PlayerProfile> {
@@ -2144,6 +2151,16 @@ export async function loginOrRegisterAccount(params: {
 
 // Unified Guest Login that gives each browser window/tab a distinct Guest tag & ID
 export async function loginAsGuestAccount(): Promise<PlayerProfile> {
+  guestLoginInFlight = true;
+  try {
+    return await loginAsGuestAccountInner();
+  } finally {
+    // keep the flag a little longer: the auth listener can fire right after the anonymous sign-in resolves
+    setTimeout(() => { guestLoginInFlight = false; }, 1500);
+  }
+}
+
+async function loginAsGuestAccountInner(): Promise<PlayerProfile> {
   let guestId = '';
   try {
     guestId = sessionStorage.getItem('fatteshha_session_guest_id') || '';

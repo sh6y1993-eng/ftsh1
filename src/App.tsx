@@ -53,7 +53,8 @@ import {
   purgeLocalAccountData,
   ACCOUNT_NOT_FOUND_EVENT,
   isPasswordSetupRequired,
-  hasDefaultGuestDisplayName
+  hasDefaultGuestDisplayName,
+  isGuestLoginInFlight
 } from './services/supabaseClient';
 import { SetNewPasswordDialog } from './components/SetNewPasswordDialog';
 import {
@@ -258,6 +259,13 @@ export default function App() {
           activeUser = (localStorage.getItem('fatteshha_active_user') || '').trim();
         } catch {
           activeUser = '';
+        }
+        // Anonymous Supabase sessions belong to the guest button: never replace the guest account / skip its name screen
+        if (
+          (sbUser as any)?.is_anonymous &&
+          (isGuestLoginInFlight() || (activeUser.startsWith('guest_') && Boolean(getStoredAuthToken(activeUser))))
+        ) {
+          return;
         }
         const derivedUsername = createQuickProfileFromSupabaseUser(sbUser).username;
         const hasServerSession =
