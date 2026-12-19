@@ -110,6 +110,13 @@ function tokenMatchesUsername(token: string | null | undefined, expectedUsername
   return !tokenUser || tokenUser === cleanExpected;
 }
 
+/** Returns the first token that is a game-server token (fts_tok.…); the Supabase JWT is only a last resort. */
+export function pickServerAuthToken(...candidates: Array<string | null | undefined>): string | undefined {
+  const real = candidates.find(t => typeof t === 'string' && t.startsWith('fts_tok.'));
+  if (real) return real;
+  return candidates.find(t => typeof t === 'string' && t) || undefined;
+}
+
 export function getStoredAuthToken(username?: string | null): string | null {
   try {
     const rawMap = localStorage.getItem(LOCAL_AUTH_TOKENS_KEY);
@@ -1648,7 +1655,7 @@ export function isGuestLoginInFlight(): boolean {
 export async function changeDisplayName(profile: PlayerProfile, displayName: string, allowRepair = true): Promise<PlayerProfile> {
   let res: Response;
   // On the login screen nobody is "active" yet, so apiFetch has no token to attach: send this player's own token explicitly
-  const ownToken = profile.authToken || getStoredAuthToken(profile.username) || '';
+  const ownToken = pickServerAuthToken(profile.authToken, getStoredAuthToken(profile.username)) || '';
   const authHeaders: Record<string, string> = { 'Content-Type': 'application/json', 'x-user-id': profile.username };
   if (ownToken) {
     authHeaders['Authorization'] = `Bearer ${ownToken}`;
@@ -2264,14 +2271,13 @@ async function loginAsGuestAccountInner(): Promise<PlayerProfile> {
   if (apiData?.success && apiData.user) {
     const guestWithToken: PlayerProfile = {
       ...apiData.user,
-      authToken: supabaseAccessToken || apiData.authToken || apiData.user.authToken
+      // The game server only accepts its own signed tokens ("fts_tok.…"). The Supabase JWT is NOT one of them:
+      // keeping it as the guest's session made every authenticated server call from a guest fail with 401.
+      authToken: pickServerAuthToken(apiData.authToken, apiData.user.authToken, supabaseAccessToken)
     };
     try {
       sessionStorage.setItem('fatteshha_session_guest_id', guestWithToken.username);
       localStorage.setItem('fatteshha_guest_id', guestWithToken.username);
-      if (supabaseAccessToken) {
-        localStorage.setItem('fatteshha_active_token', supabaseAccessToken);
-      }
     } catch {
       // ignore storage errors
     }

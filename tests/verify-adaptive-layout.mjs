@@ -256,7 +256,15 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
   {
     const cli7 = read('src/services/supabaseClient.ts');
     check('Name save sends the player\'s own token explicitly (login screen has no active session for apiFetch to use)',
-      /const ownToken = profile\.authToken \|\| getStoredAuthToken\(profile\.username\)/.test(cli7) && /headers: authHeaders/.test(cli7));
+      /const ownToken = pickServerAuthToken\(profile\.authToken, getStoredAuthToken\(profile\.username\)\)/.test(cli7) && /headers: authHeaders/.test(cli7));
+  }
+  {
+    const cli8 = read('src/services/supabaseClient.ts');
+    check('Guest session keeps the GAME-SERVER token (fts_tok), never the Supabase JWT, for server calls',
+      /pickServerAuthToken\(apiData\.authToken, apiData\.user\.authToken, supabaseAccessToken\)/.test(cli8)
+      && /startsWith\('fts_tok\.'\)/.test(cli8)
+      && /pickServerAuthToken\(profile\.authToken, getStoredAuthToken\(profile\.username\)\)/.test(cli8)
+      && !/setItem\('fatteshha_active_token', supabaseAccessToken\)/.test(cli8));
   }
 }
 
