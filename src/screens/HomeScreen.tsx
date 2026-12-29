@@ -10,6 +10,7 @@ import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { StoreModal } from '../components/StoreModal';
 import { getNameGlowClass } from '../engine/gameCategories';
 import { sounds } from '../utils/audio';
+import { EnergyPill } from '../components/EnergyPill';
 import { useFriendsBadge } from '../hooks/useFriendsBadge';
 import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
 
@@ -36,7 +37,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const displayName = user?.displayName?.split(' ')[0] || 'لاعب';
   const displayLevel = user?.level ?? 1;
-  const displayCoins = user?.coins ?? 20000;
   const displayGems = Number(user?.gems) || 0; // premium gems (not hints)
   const currentXP = user?.xp ?? 0;
   const targetXP = displayLevel * 300;
@@ -234,26 +234,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </div>
 
-          {/* Center: Gold Coins Pill */}
-          <button
-            type="button"
-            onClick={() => {
-              sounds.playTap();
-              setActiveModal('STORE');
-            }}
-            className="flex items-center gap-1.5 sm:gap-2 bg-[#072232]/95 hover:bg-[#0b2d42] border border-[#234e67] rounded-full px-2 py-1 shadow-md active:scale-95 transition-all cursor-pointer"
-          >
-            {/* Gold Coin Icon */}
-            <div className="w-7 h-7 rounded-full bg-gradient-to-b from-[#ffd84d] to-[#e08b00] border-2 border-[#fff1a8] shadow-inner flex items-center justify-center">
-              <div className="w-4 h-4 rounded-full border border-[#b86e00]/60 bg-[#ffbf1a]" />
-            </div>
-            <span className="font-extrabold text-[#ffd524] text-sm sm:text-lg tracking-tight tabular-nums px-0.5 sm:px-1">
-              {displayCoins.toLocaleString()}
-            </span>
-            <div className="max-sm:hidden w-6 h-6 rounded-full bg-[#0c3b49] border border-[#2b6f82] flex items-center justify-center text-white">
-              <Plus className="w-4 h-4 stroke-[3]" />
-            </div>
-          </button>
+          {/* Center: Energy bar (replaces the old coins pill) */}
+          <EnergyPill user={user} />
 
           {/* Right: Pink Gems Pill */}
           <button

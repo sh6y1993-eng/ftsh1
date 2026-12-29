@@ -126,6 +126,8 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
   const [dimUnusedCells, setDimUnusedCells] = useState(false);
   const [hintsAvailable, setHintsAvailable] = useState(user?.hintsRemaining ?? 5);
   const [dailyToast, setDailyToast] = useState<string>('');
+  // Energy: shown when the server refuses to start a game because the energy bar is empty
+  const [energyBlockMsg, setEnergyBlockMsg] = useState<string>('');
   const [showInfoModal, setShowInfoModal] = useState(false);
   const [showDailyModal, setShowDailyModal] = useState(false);
   const [showHintsPickerModal, setShowHintsPickerModal] = useState(false);
@@ -211,8 +213,17 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
           })
         });
         const contentType = res.headers.get('content-type') || '';
+        if (res.status === 403 && contentType.includes('application/json')) {
+          const blocked = await res.clone().json().catch(() => null);
+          if (blocked?.code === 'INSUFFICIENT_ENERGY') {
+            if (blocked.user && onUpdateUser) onUpdateUser(blocked.user);
+            setEnergyBlockMsg(blocked.error || 'الطاقة خلصت ⚡ انتظر شوي وتتعبّى');
+            return;
+          }
+        }
         if (res.ok && contentType.includes('application/json')) {
           const data = await res.json();
+          if (data.success && data.user && onUpdateUser) onUpdateUser(data.user);
           if (data.success && data.sessionId && Array.isArray(data.grid)) {
             setStageSessionId(data.sessionId);
             setServerRounds(Math.max(1, Number(data.totalRounds) || 1));
@@ -1004,6 +1015,21 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
       }}
       dir="rtl"
     >
+      {energyBlockMsg && (
+        <div data-testid="energy-block" className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 p-6">
+          <div className="max-w-sm w-full rounded-3xl border-2 border-yellow-400/60 bg-[#0b2d48] p-6 text-center shadow-2xl">
+            <div className="text-5xl mb-2">⚡</div>
+            <p className="text-white font-black text-lg leading-relaxed mb-5">{energyBlockMsg}</p>
+            <button
+              type="button"
+              onClick={() => { setEnergyBlockMsg(''); onExit(); }}
+              className="w-full py-3 rounded-2xl bg-yellow-400 text-slate-950 font-black text-base cursor-pointer"
+            >
+              رجوع
+            </button>
+          </div>
+        </div>
+      )}
       {/* ===================================================================== */}
       {/* DECORATIVE KUWAIT TOWERS SKYLINE & WAVING FLAGS (MATCHING DESIGN)     */}
       {/* ===================================================================== */}

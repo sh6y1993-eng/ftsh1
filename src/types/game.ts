@@ -387,6 +387,8 @@ export interface PlayerProfile {
   seasonXp?: number;
   /** Premium currency 💎 (bought with real money, spent on extra time and helpers) */
   gems?: number;
+  /** Energy bar (server-resolved view): +1 per regenMs, a game costs `cost` */
+  energy?: { value: number; max: number; nextInMs: number; regenMs: number; cost: number };
   /** Exclusive features bought with gems */
   unlockedFeatures?: string[];
   claimedSeasonTiers?: number[];

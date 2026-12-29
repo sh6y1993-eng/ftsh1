@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { EnergyPill } from '../components/EnergyPill';
 import { PlayerProfile, ScreenState } from '../types/game';
 import {
   Trophy,
@@ -125,7 +126,6 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   const activeName = user?.displayName || 'ضيف فتشها #981';
   const activeAvatar =
     user?.avatar || '/assets/images/login_kuwaiti_mascot_1794483388654.jpg';
-  const activeCoins = user?.coins ?? 320;
   const activeGems = Number(user?.gems) || 0;
   const activeLevel = user?.level ?? 1;
   const currentXP = user?.xp ?? 0;
@@ -297,23 +297,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
           {/* Right: Coins Pill + Gems Pill + Notification Bell */}
           <div className="flex items-center gap-2">
             {/* Coins Pill */}
-            <button
-              onClick={() => handleNav('HOME')}
-              className="h-10 px-2.5 rounded-full flex items-center gap-2 cursor-pointer"
-              style={{
-                background: 'linear-gradient(180deg, #102e47 0%, #071827 100%)',
-                border: '1.5px solid rgba(56, 189, 248, 0.45)'
-              }}
-              title="العملات الذهبية"
-            >
-              <div className="w-6 h-6 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 border border-amber-100 flex items-center justify-center text-slate-950 text-xs font-black">
-                ★
-              </div>
-              <span className="text-sm font-black text-white tabular-nums">{activeCoins}</span>
-              <span className="w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center">
-                <Plus className="w-3.5 h-3.5 stroke-[3]" />
-              </span>
-            </button>
+            <EnergyPill user={user} />
 
             {/* Gems / Hints Pill */}
             <button
