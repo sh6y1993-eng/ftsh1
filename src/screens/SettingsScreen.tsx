@@ -24,17 +24,12 @@ import { LinkAccountCard } from '../components/LinkAccountCard';
 import { isBigTextEnabled, setBigTextEnabled } from '../utils/bigText';
 import { apiFetch, deletePlayerAccountPermanently } from '../services/supabaseClient';
 
-export type EyeComfortIntensity = 'SOFT' | 'WARM' | 'DEEP';
 
 interface SettingsScreenProps {
   isMuted: boolean;
   onToggleMute: () => void;
   tvMode: boolean;
   onToggleTV: () => void;
-  eyeComfortMode?: boolean;
-  onToggleEyeComfort?: () => void;
-  eyeComfortIntensity?: EyeComfortIntensity;
-  onChangeEyeComfortIntensity?: (intensity: EyeComfortIntensity) => void;
   onNavigate: (screen: ScreenState) => void;
   user?: PlayerProfile | null;
   onUpdateUser?: (user: PlayerProfile) => void;
@@ -47,10 +42,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onToggleMute,
   tvMode,
   onToggleTV,
-  eyeComfortMode = false,
-  onToggleEyeComfort,
-  eyeComfortIntensity = 'WARM',
-  onChangeEyeComfortIntensity,
   onNavigate,
   user,
   onUpdateUser,
@@ -273,102 +264,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
 
-        {/* Eye Comfort Mode (وضع الراحة البصرية) */}
-        <div
-          className={`p-4 rounded-2xl border transition-all space-y-3.5 ${
-            eyeComfortMode
-              ? 'bg-[#1c140a]/95 border-amber-500/50 shadow-[0_0_24px_rgba(245,158,11,0.15)]'
-              : 'bg-slate-950 border-slate-800'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              aria-label="تفعيل وضع الراحة البصرية"
-              onClick={() => {
-                sounds.playTap();
-                onToggleEyeComfort?.();
-              }}
-              className={`w-12 h-7 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                eyeComfortMode ? 'bg-amber-500' : 'bg-slate-700'
-              }`}
-            >
-              <div
-                className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                  eyeComfortMode ? 'translate-x-[-20px]' : 'translate-x-0'
-                }`}
-              />
-            </button>
-
-            <div className="text-right">
-              <div className="flex items-center justify-end gap-2 text-sm font-bold text-white">
-                <span>وضع الراحة البصرية (Eye Comfort Mode)</span>
-                <Eye className={`w-4 h-4 ${eyeComfortMode ? 'text-amber-400' : 'text-slate-400'}`} />
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                تعديل درجة حرارة ألوان الواجهة إلى درجات أدفأ وتقليل سطوع الخلفية الصارخ عند تفعيل وضع اللعب الطويل
-              </p>
-            </div>
-          </div>
-
-          {/* Warmth & Dimming Level Selector */}
-          <div className="pt-2.5 border-t border-slate-800/80" dir="rtl">
-            <div className="flex items-center justify-between text-xs font-bold text-amber-200/90 mb-2">
-              <span className="flex items-center gap-1.5">
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <span>درجة دفء الألوان وتخفيف السطوع للعب الطويل:</span>
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {eyeComfortMode ? 'مفعّل لحماية العين' : 'اضغط على أي درجة للتفعيل الفوري'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  {
-                    id: 'SOFT' as const,
-                    label: 'دافئ خفيف',
-                    sub: 'تخفيف السطوع 8%'
-                  },
-                  {
-                    id: 'WARM' as const,
-                    label: 'لعب طويل (موصى به)',
-                    sub: 'دفء متوازن • تخفيف 14%'
-                  },
-                  {
-                    id: 'DEEP' as const,
-                    label: 'حماية ليلية قصوى',
-                    sub: 'دفء عميق • تخفيف 22%'
-                  }
-                ]
-              ).map(preset => {
-                const isSelected = eyeComfortMode && eyeComfortIntensity === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      sounds.playTap();
-                      onChangeEyeComfortIntensity?.(preset.id);
-                      if (!eyeComfortMode) {
-                        onToggleEyeComfort?.();
-                      }
-                    }}
-                    className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-sm'
-                        : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-amber-500/40'
-                    }`}
-                  >
-                    <div className="text-xs font-black whitespace-nowrap">{preset.label}</div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">{preset.sub}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Game Rules */}

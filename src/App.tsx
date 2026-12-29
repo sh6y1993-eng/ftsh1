@@ -83,26 +83,9 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<Category>(CATEGORIES[0]);
   const [selectedLevelInfo, setSelectedLevelInfo] = useState<LevelInfo>(getLevelConfig(CATEGORIES[0].id, 1));
 
-  // Audio, TV Mode & Global Eye Comfort Mode State
+  // Audio & TV Mode State
   const [isMuted, setIsMuted] = useState(false);
   const [tvMode, setTvMode] = useState(false);
-  const [eyeComfortMode, setEyeComfortMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('fatteshha_eye_comfort_mode') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [eyeComfortIntensity, setEyeComfortIntensity] = useState<'SOFT' | 'WARM' | 'DEEP'>(() => {
-    try {
-      const saved = localStorage.getItem('fatteshha_eye_comfort_intensity');
-      if (saved === 'SOFT' || saved === 'WARM' || saved === 'DEEP') return saved;
-      return 'WARM';
-    } catch {
-      return 'WARM';
-    }
-  });
-
   // Online Multiplayer active room, socket & unique session player ID
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoom | null>(null);
   const [onlineSocket, setOnlineSocket] = useState<WebSocket | null>(null);
@@ -647,59 +630,15 @@ export default function App() {
     setTvMode(prev => !prev);
   };
 
-  const handleToggleEyeComfort = () => {
-    setEyeComfortMode(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem('fatteshha_eye_comfort_mode', next ? '1' : '0');
-        window.dispatchEvent(
-          new CustomEvent('fatteshha:eye-comfort-changed', {
-            detail: { enabled: next, intensity: eyeComfortIntensity }
-          })
-        );
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
-
-  const handleChangeEyeComfortIntensity = (intensity: 'SOFT' | 'WARM' | 'DEEP') => {
-    setEyeComfortIntensity(intensity);
+  // The old "Eye Comfort Mode" (full-screen tint + filter) was removed. Clean up what it left on existing devices.
+  useEffect(() => {
     try {
-      localStorage.setItem('fatteshha_eye_comfort_intensity', intensity);
-      window.dispatchEvent(
-        new CustomEvent('fatteshha:eye-comfort-changed', {
-          detail: { enabled: eyeComfortMode, intensity }
-        })
-      );
+      document.documentElement.classList.remove('eye-comfort-active');
+      localStorage.removeItem('fatteshha_eye_comfort_mode');
+      localStorage.removeItem('fatteshha_eye_comfort_intensity');
     } catch {
       // ignore
     }
-  };
-
-  // Sync Eye Comfort Mode classes on <html> and listen for in-game board toggle events
-  useEffect(() => {
-    const root = document.documentElement;
-    if (eyeComfortMode) {
-      root.classList.add('eye-comfort-active');
-    } else {
-      root.classList.remove('eye-comfort-active');
-    }
-  }, [eyeComfortMode]);
-
-  useEffect(() => {
-    const onExternalComfortToggle = (e: Event) => {
-      const detail = (e as CustomEvent)?.detail;
-      if (detail && typeof detail.enabled === 'boolean') {
-        setEyeComfortMode(detail.enabled);
-      }
-      if (detail?.intensity) {
-        setEyeComfortIntensity(detail.intensity);
-      }
-    };
-    window.addEventListener('fatteshha:eye-comfort-changed', onExternalComfortToggle);
-    return () => window.removeEventListener('fatteshha:eye-comfort-changed', onExternalComfortToggle);
   }, []);
 
   // Solo level completion (Server is the sole authoritative source of truth for rewards & score)
@@ -885,20 +824,6 @@ export default function App() {
         tvMode ? 'tv-mode-active text-lg' : ''
       }`}
     >
-      {/* Global Eye Comfort Optical Filter Shield (Warm Color Temperature + Reduced Glare for Long Play) */}
-      {eyeComfortMode && (
-        <div
-          aria-hidden="true"
-          className={`eye-comfort-shield ${
-            eyeComfortIntensity === 'SOFT'
-              ? 'intensity-soft'
-              : eyeComfortIntensity === 'DEEP'
-              ? 'intensity-deep'
-              : 'intensity-warm'
-          }`}
-        />
-      )}
-
       {/* Top Bar Navigation (shown on inner game/category/profile screens) */}
       {!isFullScreenHub && (
         <Navbar
@@ -907,8 +832,6 @@ export default function App() {
           user={activeProfile}
           tvMode={tvMode}
           onToggleTV={handleToggleTV}
-          eyeComfortMode={eyeComfortMode}
-          onToggleEyeComfort={handleToggleEyeComfort}
           isMuted={isMuted}
           onToggleMute={handleToggleMute}
           onLogout={handleLogout}
@@ -1099,10 +1022,6 @@ export default function App() {
             onToggleMute={handleToggleMute}
             tvMode={tvMode}
             onToggleTV={handleToggleTV}
-            eyeComfortMode={eyeComfortMode}
-            onToggleEyeComfort={handleToggleEyeComfort}
-            eyeComfortIntensity={eyeComfortIntensity}
-            onChangeEyeComfortIntensity={handleChangeEyeComfortIntensity}
             onNavigate={setCurrentScreen}
             user={activeProfile}
             onUpdateUser={handleSelectActiveProfile}

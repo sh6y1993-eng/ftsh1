@@ -77,13 +77,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       return false;
     }
   });
-  const [eyeComfortActive, setEyeComfortActive] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('fatteshha_eye_comfort_mode') === '1';
-    } catch {
-      return false;
-    }
-  });
   const [magnified, setMagnified] = useState<boolean>(() => {
     try {
       return localStorage.getItem('fatteshha_letter_magnifier') === '1';
@@ -113,47 +106,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     }
   });
 
-  useEffect(() => {
-    const onComfortChanged = (e: Event) => {
-      const detail = (e as CustomEvent)?.detail;
-      if (detail && typeof detail.enabled === 'boolean') {
-        setEyeComfortActive(detail.enabled);
-      }
-    };
-    window.addEventListener('fatteshha:eye-comfort-changed', onComfortChanged);
-    return () => window.removeEventListener('fatteshha:eye-comfort-changed', onComfortChanged);
-  }, []);
-
-  const toggleGlobalEyeComfort = () => {
-    sounds.playTap();
-    const next = !eyeComfortActive;
-    setEyeComfortActive(next);
-    try {
-      localStorage.setItem('fatteshha_eye_comfort_mode', next ? '1' : '0');
-      window.dispatchEvent(
-        new CustomEvent('fatteshha:eye-comfort-changed', {
-          detail: { enabled: next }
-        })
-      );
-    } catch {
-      // ignore
-    }
-  };
-
   const togglePaperMode = (usePaper: boolean) => {
     sounds.playTap();
     setPaperMode(usePaper);
     try {
       localStorage.setItem('fatteshha_board_comfort_mode', usePaper ? 'paper' : 'dark');
-      if (!usePaper && eyeComfortActive) {
-        setEyeComfortActive(false);
-        localStorage.setItem('fatteshha_eye_comfort_mode', '0');
-        window.dispatchEvent(
-          new CustomEvent('fatteshha:eye-comfort-changed', {
-            detail: { enabled: false }
-          })
-        );
-      }
     } catch {
       // ignore
     }
@@ -1081,26 +1038,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
   return (
     <div className="w-full flex flex-col items-center justify-center select-none relative touch-none">
-      {/* Eye-Comfort Display Controls (Global Eye Comfort Warmth + Calm Matte Dark / Warm Paper Light + Numbers Toggle) */}
+      {/* Board display controls (calm dark / warm paper + numbers toggle) */}
       <div
         className="w-full board-max-w flex flex-wrap items-center justify-between gap-1.5 mb-2 px-1 max-sm:order-last max-sm:mb-0 max-sm:mt-2"
         dir="rtl"
       >
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-300">
-          <button
-            type="button"
-            onClick={toggleGlobalEyeComfort}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-              eyeComfortActive
-                ? 'bg-amber-500/25 border-amber-400/70 text-amber-200'
-                : 'bg-slate-900/85 border-slate-700/75 text-slate-300 hover:text-white'
-            }`}
-            title="تعديل حرارة الألوان لدرجات أدفأ وتقليل سطوع الخلفية للعب الطويل"
-          >
-            <Eye className={`w-3.5 h-3.5 ${eyeComfortActive ? 'text-amber-300' : 'text-emerald-400'}`} />
-            <span>{eyeComfortActive ? 'وضع الراحة البصرية: مفعّل' : 'وضع الراحة البصرية'}</span>
-          </button>
-
           <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-900/85 border border-slate-700/70">
             <button
               type="button"

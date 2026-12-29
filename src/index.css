@@ -144,46 +144,6 @@
   animation: hintBannerShrink 3.8s linear forwards;
 }
 
-/* ==========================================================================
-   Eye Comfort Mode (وضع الراحة البصرية للعب الطويل)
-   Shifts UI color temperature to warmer tones and reduces harsh background glare
-   ========================================================================== */
-html.eye-comfort-active,
-html.eye-comfort-active body {
-  background-color: #071525 !important;
-}
-
-html.eye-comfort-active .safe-screen {
-  filter: brightness(0.94) contrast(0.96);
-}
-
-.eye-comfort-shield {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9999;
-  transition: background-color 0.25s ease, backdrop-filter 0.25s ease, -webkit-backdrop-filter 0.25s ease;
-}
-
-.eye-comfort-shield.intensity-soft {
-  background-color: rgba(15, 23, 42, 0.12);
-  backdrop-filter: brightness(0.95) contrast(0.96);
-  -webkit-backdrop-filter: brightness(0.95) contrast(0.96);
-}
-
-.eye-comfort-shield.intensity-warm {
-  background-color: rgba(15, 23, 42, 0.2);
-  backdrop-filter: brightness(0.91) contrast(0.95);
-  -webkit-backdrop-filter: brightness(0.91) contrast(0.95);
-}
-
-.eye-comfort-shield.intensity-deep {
-  background-color: rgba(15, 23, 42, 0.28);
-  backdrop-filter: brightness(0.86) contrast(0.93);
-  -webkit-backdrop-filter: brightness(0.86) contrast(0.93);
-}
-
-
 /* Letter magnifier (online board). The board keeps the same outer width, so the tiles keep their aspect ratio and the
    board height stays the same (within ~2px): tighter gaps/padding give each tile more room, and the letter grows to fill
    it. Nothing around the board moves, so there is no extra scrolling. */

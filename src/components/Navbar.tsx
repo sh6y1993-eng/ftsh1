@@ -9,8 +9,6 @@ interface NavbarProps {
   user: PlayerProfile | null;
   tvMode: boolean;
   onToggleTV: () => void;
-  eyeComfortMode?: boolean;
-  onToggleEyeComfort?: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
   onLogout?: () => void;
@@ -22,8 +20,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   user,
   tvMode,
   onToggleTV,
-  eyeComfortMode = false,
-  onToggleEyeComfort,
   isMuted,
   onToggleMute,
   onLogout
@@ -131,27 +127,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span>{user.hintsRemaining}</span>
               </div>
             </div>
-          )}
-
-          {/* Eye Comfort Mode Quick Toggle */}
-          {onToggleEyeComfort && (
-            <button
-              onClick={() => {
-                sounds.playTap();
-                onToggleEyeComfort();
-              }}
-              className={`p-2 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-                eyeComfortMode
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
-                  : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200'
-              }`}
-              title="وضع الراحة البصرية (Eye Comfort Mode)"
-            >
-              <Eye className="w-4 h-4" />
-              <span className="hidden md:inline">
-                {eyeComfortMode ? 'الراحة البصرية: مفعل' : 'الراحة البصرية'}
-              </span>
-            </button>
           )}
 
           {/* TV Mode Toggle */}

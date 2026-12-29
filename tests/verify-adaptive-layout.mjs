@@ -266,6 +266,12 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
       && /pickServerAuthToken\(profile\.authToken, getStoredAuthToken\(profile\.username\)\)/.test(cli8)
       && !/setItem\('fatteshha_active_token', supabaseAccessToken\)/.test(cli8));
   }
+  {
+    const noComfort = ['src/App.tsx','src/components/Navbar.tsx','src/screens/SettingsScreen.tsx','src/components/GameBoard.tsx']
+      .every(f => !/eyeComfort|eye-comfort-shield|onToggleEyeComfort/.test(read(f)));
+    check('Eye Comfort Mode (full-screen tint/backdrop-filter overlay) is removed from the app, settings and board',
+      noComfort && !/\.eye-comfort-shield/.test(read('src/index.css')) && /removeItem\('fatteshha_eye_comfort_mode'\)/.test(read('src/App.tsx')));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
