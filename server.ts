@@ -397,6 +397,16 @@ function getOffsetDateKey(daysOffset: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** The streak only resets after the player stays away (no login at all) for more than this many days in a row. */
+const STREAK_GRACE_DAYS = 3;
+
+function daysBetweenDateKeys(laterKey: string, earlierKey: string): number {
+  const a = Date.parse(`${laterKey}T00:00:00Z`);
+  const b = Date.parse(`${earlierKey}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.round((a - b) / 86400000);
+}
+
 function calculateStreakBonusCoins(streakCount: number): number {
   const clamped = Math.max(1, Math.min(streakCount, 14));
   return 50 + clamped * 20; // Day 1: 70, Day 2: 90, Day 3: 110, Day 4: 130...
@@ -428,20 +438,27 @@ function ensureUserDailyStreak(user: UserRecord): ServerDailyStreakState {
   }
 
   const streak = user.dailyStreak;
+  // Last day the player was active (logged in or completed a stage) BEFORE today's login is recorded
+  const previousActiveDate = [streak.lastLoginDate, streak.lastCompletedDate]
+    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort()
+    .pop();
   streak.lastLoginDate = today;
 
   if (streak.lastCompletedDate === today) {
     streak.completedToday = true;
     streak.nextBonusCoins = calculateStreakBonusCoins(streak.currentStreak + 1);
-  } else if (streak.lastCompletedDate === yesterday) {
-    streak.completedToday = false;
-    streak.nextBonusCoins = calculateStreakBonusCoins(streak.currentStreak + 1);
   } else {
-    // Missed one or more consecutive days -> reset current streak to 0 until a level is completed today
-    streak.currentStreak = 0;
     streak.completedToday = false;
-    streak.todayBonusCoins = 0;
-    streak.nextBonusCoins = calculateStreakBonusCoins(1);
+    if (previousActiveDate && daysBetweenDateKeys(today, previousActiveDate) > STREAK_GRACE_DAYS) {
+      // The player did not log in for more than STREAK_GRACE_DAYS days in a row -> the streak starts over
+      streak.currentStreak = 0;
+      streak.todayBonusCoins = 0;
+      streak.nextBonusCoins = calculateStreakBonusCoins(1);
+    } else {
+      // Missing a day or two does NOT break the streak: the numbers stay consecutive
+      streak.nextBonusCoins = calculateStreakBonusCoins(streak.currentStreak + 1);
+    }
   }
 
   if (!Array.isArray(streak.streakHistory)) {
@@ -5939,11 +5956,7 @@ app.post('/api/progress/complete-level', (req, res) => {
     let streakReward: { currentStreak: number; bonusCoins: number; longestStreak: number } | null = null;
 
     if (streak.lastCompletedDate !== today) {
-      if (streak.lastCompletedDate === yesterday) {
-        streak.currentStreak += 1;
-      } else {
-        streak.currentStreak = Math.max(1, streak.currentStreak + 1);
-      }
+      streak.currentStreak = Math.max(0, streak.currentStreak) + 1;
 
       streak.longestStreak = Math.max(streak.longestStreak || 0, streak.currentStreak);
       streak.lastCompletedDate = today;
@@ -6421,7 +6434,8 @@ function finalizeUnifiedDailyAttemptOnServer(
 
     const yesterdayKey = getKuwaitOffsetDateKey(-1, nowMs);
     if (streak.lastCompletedDate !== attempt.dateKey) {
-      if (streak.lastCompletedDate === yesterdayKey) {
+      const gapDays = streak.lastCompletedDate ? daysBetweenDateKeys(attempt.dateKey, streak.lastCompletedDate) : Infinity;
+      if (streak.lastCompletedDate === yesterdayKey || (gapDays >= 1 && gapDays <= STREAK_GRACE_DAYS + 1)) {
         streak.currentStreak += 1;
       } else {
         streak.currentStreak = 1;
@@ -8297,6 +8311,7 @@ function claimWordInRoom(
     const targetStorageDb = room.isTestIsolatedRoom ? testDb : db;
     let modifiedProdDb = false;
     let modifiedTestDb = false;
+    const matchRewards: Record<string, { xp: number; coins: number; won: boolean }> = {};
     Object.values(room.players).forEach(p => {
       if (p.id.startsWith('bot_rival_')) return;
       const inTarget = Object.values(targetStorageDb.users).find(
@@ -8309,6 +8324,11 @@ function claimWordInRoom(
           : undefined);
       if (u) {
         const isTestUserRecord = !inTarget || targetStorageDb === testDb;
+        const isWinnerReward = p.id === winnerId;
+        const rewardXp = isWinnerReward ? 300 : 100;
+        const rewardCoins = isWinnerReward ? 50 : 20;
+        u.seasonXp = (u.seasonXp || 0) + rewardXp;
+        matchRewards[u.username] = { xp: rewardXp, coins: rewardCoins, won: isWinnerReward };
         if (p.id === winnerId) {
           u.multiplayerWins += 1;
           u.xp += 300;
@@ -8360,7 +8380,8 @@ function claimWordInRoom(
         seriesCompleted: standings.seriesCompleted,
         seriesWinnerId: standings.seriesWinnerId,
         seriesWinnerName: standings.seriesWinnerName,
-        standings
+        standings,
+        rewards: matchRewards
       }
     });
   }
