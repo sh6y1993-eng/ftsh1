@@ -88,10 +88,10 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
   const [rematchLoading, setRematchLoading] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sounds.getMuted());
   const [showStoreModal, setShowStoreModal] = useState(false);
-  const currentUserRef = React.useRef(currentUser);
-  currentUserRef.current = currentUser;
   const onUpdateUserRef = React.useRef(onUpdateUser);
   onUpdateUserRef.current = onUpdateUser;
+  const currentUserRef = React.useRef(currentUser);
+  currentUserRef.current = currentUser;
   const [reportTarget, setReportTarget] = useState<{ username: string; displayName: string } | null>(null);
   const [blockingOpponent, setBlockingOpponent] = useState(false);
 
@@ -1088,6 +1088,20 @@ export const OnlineGameScreen: React.FC<OnlineGameScreenProps> = ({
           setGameFinished(true);
           setRematchLoading(false);
           setWinnerInfo({ id: winnerId, name: winnerName });
+
+          // The server already added this match's XP and coins to the account: pull the fresh profile so the
+          // numbers shown in the app (home, profile, leaderboard) go up right away.
+          const meNow = currentUserRef.current;
+          if (meNow) {
+            void (async () => {
+              try {
+                const fresh = await syncProfileWithSupabase(meNow as PlayerProfile);
+                onUpdateUserRef.current?.(fresh);
+              } catch {
+                // keep the current profile; the next sync will pick the new values up
+              }
+            })();
+          }
 
           const didWinCelebration = seriesCompleted
             ? seriesWinnerId === playerId

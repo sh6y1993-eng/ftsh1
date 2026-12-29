@@ -266,6 +266,16 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
       && /pickServerAuthToken\(profile\.authToken, getStoredAuthToken\(profile\.username\)\)/.test(cli8)
       && !/setItem\('fatteshha_active_token', supabaseAccessToken\)/.test(cli8));
   }
+  {
+    const srv9 = read('server.ts');
+    const onl = read('src/screens/OnlineGameScreen.tsx');
+    check('Daily streak only resets after more than 3 days away (numbers stay consecutive)',
+      /const STREAK_GRACE_DAYS = 3/.test(srv9) && /daysBetweenDateKeys\(today, previousActiveDate\) > STREAK_GRACE_DAYS/.test(srv9)
+      && /streak\.currentStreak = Math\.max\(0, streak\.currentStreak\) \+ 1/.test(srv9));
+    check('Online match rewards also add season XP, are sent in GAME_FINISHED and the client refreshes the profile',
+      /u\.seasonXp = \(u\.seasonXp \|\| 0\) \+ rewardXp/.test(srv9) && /rewards: matchRewards/.test(srv9)
+      && /syncProfileWithSupabase\(meNow as PlayerProfile\)/.test(onl));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);
