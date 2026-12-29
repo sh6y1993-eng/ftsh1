@@ -1,3 +1,4 @@
+import { resolveEnergy, ENERGY_MAX, ENERGY_REGEN_MS, GAME_ENERGY_COST } from './energy.ts';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -432,6 +433,11 @@ export function sanitizeUserForClient<T extends Record<string, any>>(
   } = user;
 
   // the Apple id itself stays on the server; the app only learns whether Apple is linked (for the settings screen)
+  // energy bar: the app only gets the resolved balance (server clock) – the server stays authoritative
+  {
+    const e = resolveEnergy((user as any).energy);
+    (safeUser as any).energy = { value: e.value, max: ENERGY_MAX, nextInMs: e.nextInMs, regenMs: ENERGY_REGEN_MS, cost: GAME_ENERGY_COST };
+  }
   (safeUser as any).hasAppleLink = Boolean(_appleSub) || String((user as any).id || '').startsWith('usr_apple_');
   if (includeToken) {
     (safeUser as any).authToken = includeToken;

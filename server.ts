@@ -101,6 +101,7 @@ import {
   DatabasePersistenceError
 } from './src/engine/databasePersistence.ts';
 import { IAP_PRODUCTS, iapGrantFor } from './src/engine/iapProducts.ts';
+import { resolveEnergy, msUntilEnergy, formatEnergyWait, ENERGY_MAX, GAME_ENERGY_COST, type EnergyState } from './src/engine/energy.ts';
 import {
   initAppleIapVerifier,
   appleIapVerifierStatus,
@@ -209,6 +210,8 @@ interface UserRecord {
   speedModeMigrated?: boolean;
   isVip?: boolean;
   seasonXp?: number;
+  /** Energy bar: max 50, +1 / 2 min, 2 per game */
+  energy?: EnergyState;
   /** Premium currency 💎 (bought with real money via IAP, spent on extra time / helpers) */
   gems?: number;
   /** Exclusive features bought with gems (see GEM_FEATURES) */
@@ -603,6 +606,7 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (typeof user.speedTrialUsed !== 'boolean') user.speedTrialUsed = false;
   if (typeof user.isVip !== 'boolean') user.isVip = false;
   if (typeof user.seasonXp !== 'number') user.seasonXp = user.xp || 0;
+  if (!user.energy || !Number.isFinite(Number(user.energy.value)) || !Number.isFinite(Number(user.energy.at))) user.energy = { value: ENERGY_MAX, at: Date.now() };
   if (typeof user.gems !== 'number' || !Number.isFinite(user.gems) || user.gems < 0) user.gems = Math.max(0, Number(user.gems) || 0);
   if (!Array.isArray(user.claimedSeasonTiers)) user.claimedSeasonTiers = [];
   if (typeof user.starterPackPurchased !== 'boolean') user.starterPackPurchased = false;
@@ -2341,6 +2345,55 @@ function rejectTestHeadersOnRealRoom(
   }
 
   return false;
+}
+
+
+/** Energy: has the player enough for one game? (does not spend) */
+function checkEnergy(user: UserRecord | undefined | null): { ok: true } | { ok: false; waitMs: number; message: string } {
+  if (!user) return { ok: true };
+  const r = resolveEnergy(user.energy);
+  if (r.value >= GAME_ENERGY_COST) return { ok: true };
+  const waitMs = msUntilEnergy(r);
+  return { ok: false, waitMs, message: `الطاقة خلصت ⚡ تتعبّى طاقة كل دقيقتين، انتظر ${formatEnergyWait(waitMs)} وتقدر تلعب` };
+}
+
+/** Energy: spend one game's cost (clamped at 0 so nobody is ever stuck) */
+function spendGameEnergy(user: UserRecord | undefined | null) {
+  if (!user) return;
+  const now = Date.now();
+  const r = resolveEnergy(user.energy, now);
+  const wasFull = r.value >= ENERGY_MAX;
+  const value = Math.max(0, r.value - GAME_ENERGY_COST);
+  user.energy = { value, at: wasFull ? now : r.at };
+}
+
+function roomHumanUsers(room: ActiveRoom): UserRecord[] {
+  return Object.values(room.players)
+    .filter(p => !isBotPlayerId(p.id))
+    .map(p => db.users[normalizeUsername(p.username)])
+    .filter((u): u is UserRecord => Boolean(u));
+}
+
+/** Gate for starting a room: every human must have energy. Returns the error message or null. */
+function roomEnergyBlock(room: ActiveRoom): string | null {
+  for (const u of roomHumanUsers(room)) {
+    const c = checkEnergy(u);
+    if (!c.ok) return u.displayName ? `${c.message}${roomHumanUsers(room).length > 1 ? ` (${u.displayName})` : ''}` : c.message;
+  }
+  return null;
+}
+
+/** Charges every human player in the room one game of energy (called once when a fresh game starts). */
+function chargeRoomEnergy(room: ActiveRoom) {
+  roomHumanUsers(room).forEach(u => spendGameEnergy(u));
+  try { saveDatabase(db); } catch { /* best effort */ }
+}
+
+/** Fresh game start: assign the board and charge the energy (rematch rounds use assignAuthoritativeBoardToRoom directly and are not charged). */
+function startRoomBoardAndCharge(room: ActiveRoom) {
+  const alreadyRunning = room.state === 'PLAYING' && Array.isArray(room.words) && room.words.length > 0;
+  assignAuthoritativeBoardToRoom(room);
+  if (!alreadyRunning) chargeRoomEnergy(room);
 }
 
 function requireVerifiedRequestUser(
@@ -5367,6 +5420,20 @@ app.post('/api/stage/start', (req, res) => {
       });
     }
   }
+
+  // Energy: every game costs 2 ⚡
+  const energyCheck = checkEnergy(user);
+  if (!energyCheck.ok) {
+    return res.status(403).json({
+      success: false,
+      code: 'INSUFFICIENT_ENERGY',
+      error: energyCheck.message,
+      waitMs: energyCheck.waitMs,
+      user: sanitizeUserForClient(user)
+    });
+  }
+  spendGameEnergy(user);
+  try { saveDatabase(db); } catch { /* best effort */ }
 
   if (isMysteryCategory(catId)) {
     return startMysteryStageSession(res, cleanUser, user, lvlNum);
@@ -8519,7 +8586,7 @@ const QUICK_MATCH_BOT_DELAY_MS = 10_000;
 /** Start a quick-match room now (both humans confirmed, or the confirmation timed out). */
 function startQuickMatchRoom(room: ActiveRoom) {
   room.quickMatchPending = false;
-  assignAuthoritativeBoardToRoom(room);
+  startRoomBoardAndCharge(room);
   room.state = 'PLAYING';
   room.startedAt = Date.now();
   room.roundNumber = 1;
@@ -8575,7 +8642,7 @@ function scheduleQuickMatchBot(code: string) {
       connected: true,
       lastPing: Date.now()
     };
-    assignAuthoritativeBoardToRoom(room);
+    startRoomBoardAndCharge(room);
     room.state = 'PLAYING';
     room.startedAt = Date.now();
     room.roundNumber = 1;
@@ -8707,6 +8774,12 @@ app.post('/api/rooms/add-rival', (req, res) => {
   if (!hostPlayer || normalizeUsername(hostPlayer.username) !== verified.username) {
     return res.status(403).json({ success: false, message: 'فقط مضيف الغرفة يمكنه إضافة منافس' });
   }
+  {
+    const energyCheck = checkEnergy(verified.user);
+    if (!energyCheck.ok) {
+      return res.status(403).json({ success: false, code: 'INSUFFICIENT_ENERGY', error: energyCheck.message, message: energyCheck.message });
+    }
+  }
 
   const maxAllowed = normalizeMaxPlayers(room.maxPlayers);
   if (Object.keys(room.players).length >= maxAllowed) {
@@ -8740,7 +8813,7 @@ app.post('/api/rooms/add-rival', (req, res) => {
     lastPing: Date.now()
   };
 
-  assignAuthoritativeBoardToRoom(room);
+  startRoomBoardAndCharge(room);
   room.state = 'PLAYING';
   room.startedAt = Date.now();
   room.roundNumber = 1;
@@ -8798,6 +8871,13 @@ app.post('/api/rooms/start', (req, res) => {
     });
   }
 
+  if (room.state !== 'PLAYING') {
+    const energyBlock = roomEnergyBlock(room);
+    if (energyBlock) {
+      return res.status(403).json({ success: false, code: 'INSUFFICIENT_ENERGY', error: energyBlock, message: energyBlock });
+    }
+  }
+
   // STRICT IDEMPOTENCY:
   // If the room has already been started and has an active authoritative board,
   // do NOT regenerate the board! Reuse the existing board and return the sanitized state.
@@ -8812,7 +8892,7 @@ app.post('/api/rooms/start', (req, res) => {
     return res.json({ success: true, room: sanitized, alreadyStarted: true });
   }
 
-  assignAuthoritativeBoardToRoom(room);
+  startRoomBoardAndCharge(room);
   room.state = 'PLAYING';
   room.startedAt = Date.now();
   room.roundNumber = 1;
@@ -8850,11 +8930,18 @@ function executeAuthoritativeRoomRematch(room: ActiveRoom, initiatorPlayerId: st
     };
   }
 
+  // Energy: every new round also costs a game (2 ⚡ per human player)
+  const energyBlock = roomEnergyBlock(room);
+  if (energyBlock) {
+    return { seriesCompleted: false, energyBlocked: true, error: energyBlock };
+  }
+
   clearRoomBotTimers(room.code);
   clearRoomSpeedTimer(room.code);
   delete roomActiveShields[room.code];
 
   assignAuthoritativeBoardToRoom(room, true);
+  chargeRoomEnergy(room);
   room.roundNumber = (room.roundNumber || 1) + 1;
   room.state = 'PLAYING';
   room.startedAt = Date.now();
@@ -8950,6 +9037,9 @@ app.post('/api/rooms/rematch', (req, res) => {
   }
 
   const result = executeAuthoritativeRoomRematch(room, memberPlayer.id);
+  if ((result as any).energyBlocked) {
+    return res.status(403).json({ success: false, code: 'INSUFFICIENT_ENERGY', error: (result as any).error, message: (result as any).error });
+  }
   if (result.seriesCompleted) {
     return res.status(400).json({
       success: false,
@@ -9618,6 +9708,13 @@ wss.on('connection', (ws, req) => {
             ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'MODE_LOCKED', message: MODE_LOCKED_MESSAGE } }));
             break;
           }
+          {
+            const energyCheck = checkEnergy(db.users[normalizeUsername(String(verifiedUser))]);
+            if (!energyCheck.ok) {
+              ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'INSUFFICIENT_ENERGY', message: energyCheck.message } }));
+              break;
+            }
+          }
           const requestedStagesCount = normalizeStagesCount(stagesCount);
           const resolvedDifficulty = normalizeOnlineDifficulty(difficulty);
           const diffCfg = getOnlineDifficultyConfig(resolvedDifficulty);
@@ -9693,7 +9790,7 @@ wss.on('connection', (ws, req) => {
               });
               scheduleQuickMatchAutoStart(code);
             } else if (Object.keys(matchedRoom.players).length >= roomCapacity) {
-              assignAuthoritativeBoardToRoom(matchedRoom);
+              startRoomBoardAndCharge(matchedRoom);
               matchedRoom.state = 'PLAYING';
               matchedRoom.startedAt = Date.now();
               matchedRoom.roundNumber = 1;
@@ -9814,6 +9911,14 @@ wss.on('connection', (ws, req) => {
             ws.send(JSON.stringify({ type: 'ERROR', payload: { message: 'فقط مضيف الغرفة يمكنه إضافة منافس' } }));
             break;
           }
+          {
+            const hostUser = db.users[normalizeUsername(room.players[playerId]?.username || '')];
+            const energyCheck = checkEnergy(hostUser);
+            if (!energyCheck.ok) {
+              ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'INSUFFICIENT_ENERGY', message: energyCheck.message } }));
+              break;
+            }
+          }
           if (Object.keys(room.players).length >= normalizeMaxPlayers(room.maxPlayers)) {
             ws.send(JSON.stringify({ type: 'ERROR', payload: { message: 'الغرفة ممتلئة بالفعل' } }));
             break;
@@ -9846,7 +9951,7 @@ wss.on('connection', (ws, req) => {
             lastPing: Date.now()
           };
 
-          assignAuthoritativeBoardToRoom(room);
+          startRoomBoardAndCharge(room);
           room.state = 'PLAYING';
           room.startedAt = Date.now();
           room.roundNumber = 1;
@@ -9942,6 +10047,13 @@ wss.on('connection', (ws, req) => {
           }
 
           const maxAllowed = normalizeMaxPlayers(room.maxPlayers);
+          if (room.isPublic && room.state === 'WAITING' && !room.players[player.id]) {
+            const energyCheck = checkEnergy(db.users[normalizeUsername(String(verifiedUser))]);
+            if (!energyCheck.ok) {
+              ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'INSUFFICIENT_ENERGY', message: energyCheck.message } }));
+              return;
+            }
+          }
           const existingPlayerCount = Object.keys(room.players).length;
           if (existingPlayerCount >= maxAllowed && !room.players[player.id]) {
             ws.send(JSON.stringify({
@@ -10013,7 +10125,7 @@ wss.on('connection', (ws, req) => {
 
           // If this is a Public Room and the room reached its player capacity, auto-start the Live Word Race!
           if (room.isPublic && Object.keys(room.players).length >= maxAllowed && room.state === 'WAITING') {
-            assignAuthoritativeBoardToRoom(room);
+            startRoomBoardAndCharge(room);
             room.state = 'PLAYING';
             room.startedAt = Date.now();
             room.roundNumber = 1;
@@ -10126,6 +10238,14 @@ wss.on('connection', (ws, req) => {
             return;
           }
 
+          if (room.state !== 'PLAYING') {
+            const energyBlock = roomEnergyBlock(room);
+            if (energyBlock) {
+              ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'INSUFFICIENT_ENERGY', message: energyBlock } }));
+              return;
+            }
+          }
+
           // STRICT IDEMPOTENCY:
           // If the room has already been started and has an active authoritative board,
           // do NOT regenerate! Re-send the authoritative room state to ensure sync.
@@ -10144,7 +10264,7 @@ wss.on('connection', (ws, req) => {
           }
 
           // SECURITY (Task 2 & Task 5): Always generate board on the server! Never trust clientBoard.
-          assignAuthoritativeBoardToRoom(room);
+          startRoomBoardAndCharge(room);
 
           room.state = 'PLAYING';
           room.startedAt = Date.now();
@@ -10210,7 +10330,12 @@ wss.on('connection', (ws, req) => {
             break;
           }
 
-          executeAuthoritativeRoomRematch(room, verifiedPlayerId);
+          {
+            const rematchResult = executeAuthoritativeRoomRematch(room, verifiedPlayerId) as any;
+            if (rematchResult?.energyBlocked) {
+              ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'INSUFFICIENT_ENERGY', message: rematchResult.error } }));
+            }
+          }
           break;
         }
 

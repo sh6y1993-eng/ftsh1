@@ -117,9 +117,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-2 sm:gap-3">
           {user && (
             <div className="hidden sm:flex items-center gap-3 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs">
-              <div className="flex items-center gap-1.5 text-amber-300 font-bold" title="العملات الذهبية">
-                <Coins className="w-3.5 h-3.5 text-amber-400" />
-                <span>{user.coins}</span>
+              <div className="flex items-center gap-1.5 text-amber-300 font-bold" title="الطاقة">
+                <span>⚡</span>
+                <span>{user.energy?.value ?? 50}/{user.energy?.max ?? 50}</span>
               </div>
               <span className="text-slate-600">|</span>
               <div className="flex items-center gap-1.5 text-cyan-300 font-bold" title="التلميحات المتبقية">
