@@ -8930,11 +8930,18 @@ function executeAuthoritativeRoomRematch(room: ActiveRoom, initiatorPlayerId: st
     };
   }
 
+  // Energy: every new round also costs a game (2 ⚡ per human player)
+  const energyBlock = roomEnergyBlock(room);
+  if (energyBlock) {
+    return { seriesCompleted: false, energyBlocked: true, error: energyBlock };
+  }
+
   clearRoomBotTimers(room.code);
   clearRoomSpeedTimer(room.code);
   delete roomActiveShields[room.code];
 
   assignAuthoritativeBoardToRoom(room, true);
+  chargeRoomEnergy(room);
   room.roundNumber = (room.roundNumber || 1) + 1;
   room.state = 'PLAYING';
   room.startedAt = Date.now();
@@ -9030,6 +9037,9 @@ app.post('/api/rooms/rematch', (req, res) => {
   }
 
   const result = executeAuthoritativeRoomRematch(room, memberPlayer.id);
+  if ((result as any).energyBlocked) {
+    return res.status(403).json({ success: false, code: 'INSUFFICIENT_ENERGY', error: (result as any).error, message: (result as any).error });
+  }
   if (result.seriesCompleted) {
     return res.status(400).json({
       success: false,
@@ -10320,7 +10330,12 @@ wss.on('connection', (ws, req) => {
             break;
           }
 
-          executeAuthoritativeRoomRematch(room, verifiedPlayerId);
+          {
+            const rematchResult = executeAuthoritativeRoomRematch(room, verifiedPlayerId) as any;
+            if (rematchResult?.energyBlocked) {
+              ws.send(JSON.stringify({ type: 'ERROR', payload: { code: 'INSUFFICIENT_ENERGY', message: rematchResult.error } }));
+            }
+          }
           break;
         }
 

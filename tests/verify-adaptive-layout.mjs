@@ -299,9 +299,9 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
     const srvE = read('server.ts');
     check('Energy bar: max 50, +1 every 2 minutes, 2 per game (shared helpers)',
       /ENERGY_MAX = 50/.test(en) && /ENERGY_REGEN_MS = 2 \* 60 \* 1000/.test(en) && /GAME_ENERGY_COST = 2/.test(en));
-    check('Energy is charged on the server for solo stages and every fresh online start (rematch rounds are not charged)',
+    check('Energy is charged on the server for solo stages and every fresh online start (rematch rounds are charged too)',
       /spendGameEnergy\(user\)/.test(srvE) && /function startRoomBoardAndCharge/.test(srvE) && /INSUFFICIENT_ENERGY/.test(srvE)
-      && /assignAuthoritativeBoardToRoom\(room, true\)/.test(srvE));
+      && /assignAuthoritativeBoardToRoom\(room, true\);\s*chargeRoomEnergy\(room\)/.test(srvE));
     check('Home shows the energy pill instead of the coins pill',
       /<EnergyPill user=\{user\} \/>/.test(read('src/screens/HomeScreen.tsx')) && !/displayCoins/.test(read('src/screens/HomeScreen.tsx')));
     check('Solo screen shows a blocking message when the server says the energy is empty',
