@@ -37,6 +37,7 @@ export interface IapStoreProduct {
   coins: number;
   bonusCoins: number;
   hints: number;
+  gems?: number;
   displayPrice?: string;
 }
 export interface IapConfig {

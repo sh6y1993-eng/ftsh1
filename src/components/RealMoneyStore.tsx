@@ -109,7 +109,7 @@ export const RealMoneyStore: React.FC<{
     <div className="p-3.5 rounded-2xl bg-[#061c2c] border border-amber-400/40 space-y-2.5" dir="rtl">
       <div className="flex items-center gap-2 text-amber-300 font-black text-sm">
         <ShoppingBag className="w-4 h-4" />
-        <span>متجر العملات والتلميحات</span>
+        <span>متجر العملات والجواهر والتلميحات</span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {products.map(p => (
@@ -123,6 +123,7 @@ export const RealMoneyStore: React.FC<{
             <span className="text-right">
               <span className="block text-sm font-black">{p.titleAr}</span>
               {p.bonusCoins > 0 && <span className="block text-[11px] text-emerald-300">تشمل {p.bonusCoins} عملة إضافية</span>}
+              {(p.gems || 0) > 0 && <span className="block text-[11px] text-pink-300">💎 تفتح الوقت الإضافي والمساعدات</span>}
             </span>
             <span className="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-black shrink-0">
               {busyProduct === p.productId ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : p.displayPrice}

@@ -126,7 +126,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   const activeAvatar =
     user?.avatar || '/assets/images/login_kuwaiti_mascot_1794483388654.jpg';
   const activeCoins = user?.coins ?? 320;
-  const activeGems = user?.hintsRemaining ?? 6;
+  const activeGems = Number(user?.gems) || 0;
   const activeLevel = user?.level ?? 1;
   const currentXP = user?.xp ?? 0;
   const xpProgress = Math.min(100, Math.max(18, Math.round(((currentXP % 300) / 300) * 100)));

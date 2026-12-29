@@ -423,25 +423,30 @@ export function evaluateServerUserAchievements(user: Record<string, any>): {
 /**
  * Promo codes (server-side only: never shipped to the app). Keys are lower-case.
  * Extra codes can be added without a code change through env FATTESHHA_PROMO_CODES, e.g.
- * {"ramadan":{"coins":5000}}. Each code can be redeemed once per account.
+ * {"ramadan":{"coins":5000},"vip":{"gems":50}}. Each code can be redeemed once per account.
  */
-const BUILTIN_PROMO_CODES: Record<string, { coins?: number; unlockModes?: string[] }> = {
+type PromoCodeDef = { coins?: number; gems?: number; unlockModes?: string[] };
+const BUILTIN_PROMO_CODES: Record<string, PromoCodeDef> = {
   // Unlocks the paid speed mode (التحدي الخاطف) for the account
   free: { unlockModes: ['SPEED_REVEAL_20S'] },
   ajm93: { coins: 20000 },
   '3my ajm93': { coins: 20000 }
 };
 
-export function getPromoCodes(): Record<string, { coins?: number; unlockModes?: string[] }> {
-  const codes: Record<string, { coins?: number; unlockModes?: string[] }> = { ...BUILTIN_PROMO_CODES };
+export function getPromoCodes(): Record<string, PromoCodeDef> {
+  const codes: Record<string, PromoCodeDef> = { ...BUILTIN_PROMO_CODES };
   try {
     const raw = typeof process !== 'undefined' ? process.env?.FATTESHHA_PROMO_CODES : undefined;
     if (raw) {
       const parsed = JSON.parse(raw);
       for (const [k, v] of Object.entries(parsed || {})) {
         const coins = Math.floor(Number((v as any)?.coins));
-        if (k && Number.isFinite(coins) && coins > 0 && coins <= 1_000_000) {
-          codes[k.trim().toLowerCase()] = { coins };
+        const gems = Math.floor(Number((v as any)?.gems));
+        const def: PromoCodeDef = {};
+        if (Number.isFinite(coins) && coins > 0 && coins <= 1_000_000) def.coins = coins;
+        if (Number.isFinite(gems) && gems > 0 && gems <= 100_000) def.gems = gems;
+        if (k && (def.coins || def.gems)) {
+          codes[k.trim().toLowerCase()] = def;
         }
       }
     }
@@ -466,6 +471,7 @@ export function executeServerStoreAction(
   message?: string;
   mysteryReward?: MysteryBoxReward;
   coinsDelta?: number;
+  gemsDelta?: number;
 } {
   user.powerUps = user.powerUps || { FREEZE_TIME: 1, DOUBLE_BOOST: 1, STREAK_SHIELD: 0, TIME_EXTEND: 1 };
   user.battleCards = user.battleCards || {
@@ -673,9 +679,14 @@ export function executeServerStoreAction(
         return { ok: true, status: 200, message: 'تم فتح مود التحدي الخاطف! 🎉', coinsDelta: promo.coins || 0 };
       }
       const coinsGain = promo.coins || 0;
+      const gemsGain = promo.gems || 0;
       user.redeemedPromoCodes.push(codeKey);
       user.coins = (user.coins || 0) + coinsGain;
-      return { ok: true, status: 200, message: `تم تفعيل الكود! أضيف ${coinsGain.toLocaleString('en-US')} عملة لرصيدك 🎉`, coinsDelta: coinsGain };
+      if (gemsGain > 0) user.gems = (Number(user.gems) || 0) + gemsGain;
+      const parts: string[] = [];
+      if (coinsGain > 0) parts.push(`${coinsGain.toLocaleString('en-US')} عملة`);
+      if (gemsGain > 0) parts.push(`${gemsGain.toLocaleString('en-US')} جوهرة 💎`);
+      return { ok: true, status: 200, message: `تم تفعيل الكود! أضيف ${parts.join(' و')} لرصيدك 🎉`, coinsDelta: coinsGain, gemsDelta: gemsGain };
     }
 
     case 'BUY_OR_EQUIP_BOARD_THEME': {

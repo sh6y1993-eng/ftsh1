@@ -385,6 +385,10 @@ export interface PlayerProfile {
   speedTrialUsed?: boolean;
   isVip?: boolean;
   seasonXp?: number;
+  /** Premium currency 💎 (bought with real money, spent on extra time and helpers) */
+  gems?: number;
+  /** Exclusive features bought with gems */
+  unlockedFeatures?: string[];
   claimedSeasonTiers?: number[];
   starterPackPurchased?: boolean;
   granted20kFreeCoins?: boolean;
