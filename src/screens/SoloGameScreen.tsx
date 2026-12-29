@@ -955,6 +955,46 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
     void syncProfileWithSupabase(saved);
   };
 
+  // Extra minute after the stage timed out, paid with premium gems (price is decided by the server)
+  const handleBuyExtraTimeWithGems = async () => {
+    sounds.playTap();
+    if (!user || !onUpdateUser || !stageSessionId) {
+      sounds.playError();
+      setStatusBanner('⚠️ الوقت الإضافي يحتاج اتصالاً بالإنترنت');
+      return;
+    }
+    try {
+      const res = await fetch('/api/stage/buy-extra-time', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: user.username,
+          sessionId: stageSessionId,
+          payWith: 'gems',
+          requestId: `extra_time_gems_${Date.now()}`
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        sounds.playError();
+        setStatusBanner(`⚠️ ${data.error || 'تعذر شراء الوقت الإضافي'}`);
+        if (data.code === 'INSUFFICIENT_GEMS') setShowStoreModal(true);
+        return;
+      }
+      if (data.user) {
+        const saved = saveUserToLocalMap(data.user);
+        onUpdateUser(saved);
+        syncProfileWithSupabase(saved);
+      }
+    } catch {
+      sounds.playError();
+      setStatusBanner('⚠️ تعذر الاتصال بالخادم، لم يتم خصم أي جواهر');
+      return;
+    }
+    setSeconds(s => Math.max(0, s - 60));
+    setIsTimedOut(false);
+  };
+
   return (
     <div
       className="safe-screen min-h-dvh w-full relative overflow-hidden flex flex-col justify-between pb-8 select-none"
@@ -2342,6 +2382,15 @@ export const SoloGameScreen: React.FC<SoloGameScreenProps> = ({
                   ? `⏳ استخدام تذكرة تمديد (+60ث) • لديك ×${user?.powerUps?.TIME_EXTEND}`
                   : 'تمديد دقيقة إضافية (+60 ثانية) • 100 عملة 🪙'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="extra-time-gems"
+              onClick={handleBuyExtraTimeWithGems}
+              className="w-full py-3 px-5 rounded-full flex items-center justify-center gap-2.5 border-2 border-pink-400/80 cursor-pointer transition-transform active:scale-98 text-white font-black text-sm sm:text-base mb-3 bg-[#2a0b24]"
+            >
+              <span>تمديد دقيقة إضافية (+60 ثانية) • 3 جواهر 💎</span>
             </button>
 
             {/* =============================================================== */}

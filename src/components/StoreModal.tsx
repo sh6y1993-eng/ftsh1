@@ -424,6 +424,30 @@ export const StoreModal: React.FC<StoreModalProps> = ({
     );
   };
 
+  // Hint pack bought with gems (price/amount are decided by the server)
+  const handleBuyHintPackWithGems = async () => {
+    if (!user) return;
+    try {
+      const res = await fetch('/api/gems/buy-hints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: user.username, requestId: `gems_hints_${Date.now()}` })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        sounds.playError();
+        showFeedback(data?.error || 'تعذر شراء التلميحات بالجواهر', false);
+        return;
+      }
+      if (data.user) {
+        commitProfileUpdate(data.user, `💡 تمت إضافة +${data.hintsGranted} تلميحات مقابل ${data.costPaid} جواهر 💎`);
+      }
+    } catch {
+      sounds.playError();
+      showFeedback('تعذر الاتصال بالخادم، لم يتم خصم أي جواهر', false);
+    }
+  };
+
   // 9. Buy/Equip Board Theme
   const handleThemeAction = async (themeId: string, price: number, name: string) => {
     if (!user) return;
@@ -1104,6 +1128,17 @@ export const StoreModal: React.FC<StoreModalProps> = ({
                       </button>
                     </div>
                   ))}
+                </div>
+                <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#2a0b24] border border-pink-400/50">
+                  <span className="text-xs font-black text-pink-200">💎 رصيدك: {Number(user?.gems) || 0} جوهرة</span>
+                  <button
+                    type="button"
+                    data-testid="buy-hints-with-gems"
+                    onClick={handleBuyHintPackWithGems}
+                    className="px-3 py-1.5 rounded-xl bg-pink-400 hover:bg-pink-300 text-slate-950 font-black text-xs cursor-pointer"
+                  >
+                    +5 تلميحات • 3 جواهر 💎
+                  </button>
                 </div>
               </div>
             </div>

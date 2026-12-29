@@ -282,6 +282,18 @@ check('Home screen has a timed announcement banner fed by the server (starts/end
       /u\.seasonXp = \(u\.seasonXp \|\| 0\) \+ rewardXp/.test(srv9) && /rewards: matchRewards/.test(srv9)
       && /syncProfileWithSupabase\(meNow as PlayerProfile\)/.test(onl));
   }
+  {
+    const srvG = read('server.ts');
+    const ipa = read('src/engine/iapProducts.ts');
+    const eng = read('src/engine/serverAuthoritativeEngine.ts');
+    check('Gems: separate premium currency (IAP packs, refunds, ledger), spent server-side on extra time / hints / feature unlocks',
+      /gems: 20/.test(ipa) && /grantedGems/.test(srvG) && /EXTRA_TIME_GEM_PRICE/.test(srvG) && /\/api\/gems\/buy-hints/.test(srvG)
+      && /\/api\/gems\/unlock-feature/.test(srvG) && /GEM_FEATURES/.test(srvG));
+    check('Promo codes can grant gems (private codes via env FATTESHHA_PROMO_CODES)',
+      /gems\?: number/.test(eng) && /gemsGain/.test(eng) && /gems <= 100_000/.test(eng));
+    check('Home shows gems (not hints) next to the pink diamond',
+      /const displayGems = Number\(user\?\.gems\) \|\| 0/.test(read('src/screens/HomeScreen.tsx')));
+  }
 }
 
 console.log(`\n=== ADAPTIVE LAYOUT SUMMARY: ${passed}/${passed + failed} PASSED ===`);

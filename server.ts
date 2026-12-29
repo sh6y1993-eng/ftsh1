@@ -209,6 +209,10 @@ interface UserRecord {
   speedModeMigrated?: boolean;
   isVip?: boolean;
   seasonXp?: number;
+  /** Premium currency 💎 (bought with real money via IAP, spent on extra time / helpers) */
+  gems?: number;
+  /** Exclusive features bought with gems (see GEM_FEATURES) */
+  unlockedFeatures?: string[];
   claimedSeasonTiers?: number[];
   starterPackPurchased?: boolean;
   granted20kFreeCoins?: boolean;
@@ -599,6 +603,7 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (typeof user.speedTrialUsed !== 'boolean') user.speedTrialUsed = false;
   if (typeof user.isVip !== 'boolean') user.isVip = false;
   if (typeof user.seasonXp !== 'number') user.seasonXp = user.xp || 0;
+  if (typeof user.gems !== 'number' || !Number.isFinite(user.gems) || user.gems < 0) user.gems = Math.max(0, Number(user.gems) || 0);
   if (!Array.isArray(user.claimedSeasonTiers)) user.claimedSeasonTiers = [];
   if (typeof user.starterPackPurchased !== 'boolean') user.starterPackPurchased = false;
   if (!Array.isArray(user.claimedSessionIds)) user.claimedSessionIds = [];
@@ -4395,6 +4400,7 @@ interface IapTransactionRecord {
   purchaseDate?: number;
   grantedCoins: number;
   grantedHints: number;
+  grantedGems?: number;
   status: 'granted' | 'refunded' | 'refunded_unassigned';
   grantedAt?: string;
   refundedAt?: string;
@@ -4403,10 +4409,10 @@ interface CoinLedgerEntry {
   at: string;
   username: string;
   userId: string;
-  asset: 'coins' | 'hints';
+  asset: 'coins' | 'hints' | 'gems';
   delta: number;
   balanceAfter: number;
-  kind: 'iap_grant' | 'iap_refund' | 'iap_refund_reversed';
+  kind: 'iap_grant' | 'iap_refund' | 'iap_refund_reversed' | 'gems_spend' | 'promo_grant';
   ref: string;
 }
 
@@ -4434,7 +4440,7 @@ const iapAvailable = () => IAP_ENABLED && iapVerifierReady;
 // Notifications need only a working verifier (not the sales switch); without it Apple retries later
 const iapNotificationsReady = () => iapVerifierReady;
 
-function iapLedger(user: UserRecord, asset: 'coins' | 'hints', delta: number, kind: CoinLedgerEntry['kind'], ref: string) {
+function iapLedger(user: UserRecord, asset: 'coins' | 'hints' | 'gems', delta: number, kind: CoinLedgerEntry['kind'], ref: string) {
   if (!Array.isArray(prodDb.coinLedger)) prodDb.coinLedger = [];
   if (!delta) return;
   prodDb.coinLedger.push({
@@ -4443,7 +4449,7 @@ function iapLedger(user: UserRecord, asset: 'coins' | 'hints', delta: number, ki
     userId: user.id,
     asset,
     delta,
-    balanceAfter: asset === 'coins' ? Number(user.coins) || 0 : Number(user.hintsRemaining) || 0,
+    balanceAfter: asset === 'coins' ? Number(user.coins) || 0 : asset === 'gems' ? Number(user.gems) || 0 : Number(user.hintsRemaining) || 0,
     kind,
     ref
   });
@@ -4461,6 +4467,7 @@ function grantIapTransaction(user: UserRecord, decoded: DecodedIapTransaction): 
   const grant = iapGrantFor(String(decoded.productId))!;
   user.coins = (Number(user.coins) || 0) + grant.coins;
   user.hintsRemaining = (Number(user.hintsRemaining) || 0) + grant.hints;
+  user.gems = (Number(user.gems) || 0) + grant.gems;
   const record: IapTransactionRecord = {
     transactionId: decoded.transactionId,
     originalTransactionId: decoded.originalTransactionId ? String(decoded.originalTransactionId) : undefined,
@@ -4471,12 +4478,14 @@ function grantIapTransaction(user: UserRecord, decoded: DecodedIapTransaction): 
     purchaseDate: decoded.purchaseDate,
     grantedCoins: grant.coins,
     grantedHints: grant.hints,
+    grantedGems: grant.gems,
     status: 'granted',
     grantedAt: new Date().toISOString()
   };
   prodDb.iapTransactions[decoded.transactionId] = record;
   iapLedger(user, 'coins', grant.coins, 'iap_grant', decoded.transactionId);
   iapLedger(user, 'hints', grant.hints, 'iap_grant', decoded.transactionId);
+  iapLedger(user, 'gems', grant.gems, 'iap_grant', decoded.transactionId);
   return { record, already: false };
 }
 
@@ -4490,6 +4499,7 @@ app.get('/api/iap/config', (req, res) => {
     coins: p.coins + p.bonusCoins,
     bonusCoins: p.bonusCoins,
     hints: p.hints,
+    gems: p.gems,
     titleAr: p.titleAr
   }));
   if (user.username.startsWith('guest_')) {
@@ -4544,7 +4554,7 @@ app.post('/api/iap/verify', async (req, res) => {
       success: true,
       alreadyGranted: already,
       transactionId: record.transactionId,
-      granted: { coins: record.grantedCoins, hints: record.grantedHints },
+      granted: { coins: record.grantedCoins, hints: record.grantedHints, gems: record.grantedGems || 0 },
       user: sanitizeUserForClient(user)
     });
   } finally {
@@ -4580,8 +4590,10 @@ app.post('/api/iap/notifications', async (req, res) => {
         // Full deduction of what was granted; the balance may become negative (spending is blocked below zero)
         owner.coins = (Number(owner.coins) || 0) - tx.grantedCoins;
         owner.hintsRemaining = (Number(owner.hintsRemaining) || 0) - tx.grantedHints;
+        owner.gems = (Number(owner.gems) || 0) - (tx.grantedGems || 0);
         iapLedger(owner, 'coins', -tx.grantedCoins, 'iap_refund', tx.transactionId);
         iapLedger(owner, 'hints', -tx.grantedHints, 'iap_refund', tx.transactionId);
+        iapLedger(owner, 'gems', -(tx.grantedGems || 0), 'iap_refund', tx.transactionId);
       }
       tx.status = 'refunded';
       tx.refundedAt = new Date().toISOString();
@@ -4603,8 +4615,10 @@ app.post('/api/iap/notifications', async (req, res) => {
     if (owner) {
       owner.coins = (Number(owner.coins) || 0) + tx.grantedCoins;
       owner.hintsRemaining = (Number(owner.hintsRemaining) || 0) + tx.grantedHints;
+      owner.gems = (Number(owner.gems) || 0) + (tx.grantedGems || 0);
       iapLedger(owner, 'coins', tx.grantedCoins, 'iap_refund_reversed', tx.transactionId);
       iapLedger(owner, 'hints', tx.grantedHints, 'iap_refund_reversed', tx.transactionId);
+      iapLedger(owner, 'gems', tx.grantedGems || 0, 'iap_refund_reversed', tx.transactionId);
     }
     tx.status = 'granted';
     tx.refundedAt = undefined;
@@ -5695,6 +5709,10 @@ app.post('/api/stage/use-powerup', (req, res) => {
   }
 });
 
+/** Premium prices (💎). Server-authoritative: the app only shows what the server returns. */
+const EXTRA_TIME_GEM_PRICE = 3;
+const GEM_HINT_PACK_PRICE = 3;
+const GEM_HINT_PACK_SIZE = 5;
 const EXTRA_TIME_COIN_PRICE = 100;
 
 app.post('/api/stage/buy-extra-time', (req, res) => {
@@ -5729,6 +5747,29 @@ app.post('/api/stage/buy-extra-time', (req, res) => {
       return res.status(400).json({ error: 'المرحلة منتهية بالفعل' });
     }
 
+    const payWithGems = req.body?.payWith === 'gems';
+    if (payWithGems) {
+      const gemBalance = Number(user.gems) || 0;
+      if (gemBalance < EXTRA_TIME_GEM_PRICE) {
+        return res.status(400).json({
+          error: `رصيدك من الجواهر غير كافٍ. الوقت الإضافي يكلف ${EXTRA_TIME_GEM_PRICE} جواهر`,
+          code: 'INSUFFICIENT_GEMS',
+          price: EXTRA_TIME_GEM_PRICE
+        });
+      }
+      user.gems = gemBalance - EXTRA_TIME_GEM_PRICE;
+      if (db === prodDb) iapLedger(user, 'gems', -EXTRA_TIME_GEM_PRICE, 'gems_spend', `extra-time:${sessionId}`);
+      session.timeExtendSeconds += 60;
+      saveDatabase(db);
+      return res.json({
+        success: true,
+        costPaid: EXTRA_TIME_GEM_PRICE,
+        currency: 'gems',
+        gems: user.gems,
+        user: sanitizeUserForClient(user)
+      });
+    }
+
     const balance = Number(user.coins) || 0;
     if (balance < EXTRA_TIME_COIN_PRICE) {
       return res.status(400).json({
@@ -5745,9 +5786,90 @@ app.post('/api/stage/buy-extra-time', (req, res) => {
     res.json({
       success: true,
       costPaid: EXTRA_TIME_COIN_PRICE,
+      currency: 'coins',
       coins: user.coins,
       user: sanitizeUserForClient(user)
     });
+  } finally {
+    releaseAtomicLock(lockKey);
+  }
+});
+
+// Exclusive features / game modes unlocked with gems. To release a new paid feature, add one entry here
+// (id, price, Arabic title): the player's unlocks are stored in user.unlockedFeatures and are checked by the server.
+const GEM_FEATURES: Record<string, { price: number; titleAr: string }> = {};
+
+app.get('/api/gems/features', (req, res) => {
+  const verified = requireVerifiedRequestUser(req, res, (req.query.username as string) || undefined);
+  if (!verified) return;
+  const owned = Array.isArray(verified.user.unlockedFeatures) ? verified.user.unlockedFeatures : [];
+  res.json({
+    success: true,
+    gems: Number(verified.user.gems) || 0,
+    features: Object.entries(GEM_FEATURES).map(([id, f]) => ({ id, price: f.price, titleAr: f.titleAr, owned: owned.includes(id) }))
+  });
+});
+
+app.post('/api/gems/unlock-feature', (req, res) => {
+  const { username, featureId, requestId } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = verified.user;
+  const feature = typeof featureId === 'string' ? GEM_FEATURES[featureId] : undefined;
+  if (!feature) return res.status(404).json({ error: 'الميزة غير موجودة' });
+  const lockKey = `gems-feature:${verified.username}`;
+  if (!acquireAtomicLock(lockKey)) {
+    return res.status(409).json({ error: 'طلب قيد المعالجة حالياً', duplicate: true });
+  }
+  try {
+    if (checkAndRecordRequestId(user, requestId)) {
+      return res.status(409).json({ error: 'تم تنفيذ هذا الطلب مسبقاً', duplicate: true, user: sanitizeUserForClient(user) });
+    }
+    user.unlockedFeatures = Array.isArray(user.unlockedFeatures) ? user.unlockedFeatures : [];
+    if (user.unlockedFeatures.includes(featureId)) {
+      return res.status(409).json({ error: 'الميزة مفتوحة لديك بالفعل', user: sanitizeUserForClient(user) });
+    }
+    const gemBalance = Number(user.gems) || 0;
+    if (gemBalance < feature.price) {
+      return res.status(400).json({ error: `رصيدك من الجواهر غير كافٍ. السعر ${feature.price} جواهر`, code: 'INSUFFICIENT_GEMS', price: feature.price });
+    }
+    user.gems = gemBalance - feature.price;
+    user.unlockedFeatures.push(featureId);
+    if (db === prodDb) iapLedger(user, 'gems', -feature.price, 'gems_spend', `feature:${featureId}`);
+    saveDatabase(db);
+    res.json({ success: true, featureId, user: sanitizeUserForClient(user) });
+  } finally {
+    releaseAtomicLock(lockKey);
+  }
+});
+
+// Hints bought with gems (server-authoritative price and amount)
+app.post('/api/gems/buy-hints', (req, res) => {
+  const { username, requestId } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = verified.user;
+  const lockKey = `gems-hints:${verified.username}`;
+  if (!acquireAtomicLock(lockKey)) {
+    return res.status(409).json({ error: 'طلب قيد المعالجة حالياً', duplicate: true });
+  }
+  try {
+    if (checkAndRecordRequestId(user, requestId)) {
+      return res.status(409).json({ error: 'تم تنفيذ هذا الطلب مسبقاً', duplicate: true, user: sanitizeUserForClient(user) });
+    }
+    const gemBalance = Number(user.gems) || 0;
+    if (gemBalance < GEM_HINT_PACK_PRICE) {
+      return res.status(400).json({
+        error: `رصيدك من الجواهر غير كافٍ. الحزمة تكلف ${GEM_HINT_PACK_PRICE} جواهر`,
+        code: 'INSUFFICIENT_GEMS',
+        price: GEM_HINT_PACK_PRICE
+      });
+    }
+    user.gems = gemBalance - GEM_HINT_PACK_PRICE;
+    user.hintsRemaining = (Number(user.hintsRemaining) || 0) + GEM_HINT_PACK_SIZE;
+    if (db === prodDb) iapLedger(user, 'gems', -GEM_HINT_PACK_PRICE, 'gems_spend', `hints:${requestId || Date.now()}`);
+    saveDatabase(db);
+    res.json({ success: true, costPaid: GEM_HINT_PACK_PRICE, hintsGranted: GEM_HINT_PACK_SIZE, user: sanitizeUserForClient(user) });
   } finally {
     releaseAtomicLock(lockKey);
   }
@@ -6230,6 +6352,9 @@ app.post('/api/store/action', (req, res) => {
       return res.status(result.status).json({ error: result.error, user: sanitizeUserForClient(user) });
     }
 
+    if (result.gemsDelta && db === prodDb) {
+      iapLedger(user, 'gems', result.gemsDelta, 'promo_grant', `promo:${String(payload?.code ?? '').slice(0, 24)}`);
+    }
     saveDatabase(db);
     res.json({
       success: true,
