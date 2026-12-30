@@ -2,15 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Lightbulb, Check } from 'lucide-react';
 import { PlayerProfile, ScreenState } from '../types/game';
 import {
-  LetterTile,
-  MAX_STRIP_SLOTS,
+  ROW_PITCH,
   STRIP_HALF_HEIGHT,
   STRIP_Y,
-  evaluateSelection,
-  layoutLetterTiles,
+  buildColumns,
+  clampDragRows,
+  clampIndex,
+  columnX,
+  indexAfterDrag,
+  initialIndexes,
+  isCellSolved,
+  letterY,
+  matchWord,
   pickHint,
   splitAnswer,
-  tilePosition
+  wordAtStrip
 } from '../engine/wordReveal';
 import { WORD_REVEAL_TOTAL_STAGES, getWordRevealStage } from '../data/wordRevealStages';
 import { sounds } from '../utils/audio';
@@ -28,12 +34,13 @@ const THEME = {
   capsuleText: '#2f6b4f',
   letter: '#e8d9b5', // free letter
   letterSolved: '#4ade80', // solved letter (resting at home)
-  letterPicked: '#166534', // picked letter inside the white strip (dark green)
+  letterStrip: '#8b6f6f', // free letter sitting on the white strip
+  letterSolvedStrip: '#166534', // solved letter on the white strip (dark green)
   letterHint: '#fbbf24',
   strip: '#f2f2f2'
 };
 
-const FLY_MS = 450;
+const SNAP_MS = 320;
 
 interface WordRevealScreenProps {
   user: PlayerProfile | null;
@@ -50,18 +57,19 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [message, setMessage] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [indexes, setIndexes] = useState<number[]>([]);
+  const [dragRows, setDragRows] = useState<number[]>([]);
+  const [draggingCol, setDraggingCol] = useState<number | null>(null);
   const [solved, setSolved] = useState<boolean[]>([]);
-  const [solvedTileIds, setSolvedTileIds] = useState<string[]>([]);
-  const [revealed, setRevealed] = useState<number[]>([]);
-  const [hintTileId, setHintTileId] = useState<string | null>(null);
-  const [shake, setShake] = useState(false);
-  const [locked, setLocked] = useState(false);
+  const [hinted, setHinted] = useState<Record<number, number[]>>({});
+  const [pulseCol, setPulseCol] = useState<number | null>(null);
   const [rewardXp, setRewardXp] = useState(0);
+  const areaRef = useRef<HTMLDivElement | null>(null);
+  const dragInfo = useRef<{ col: number; startY: number; lastY: number; lastT: number; vel: number; moved: boolean } | null>(null);
   const startedStageRef = useRef<number | null>(null);
   const timers = useRef<number[]>([]);
 
-  const tiles: LetterTile[] = useMemo(() => (stage ? layoutLetterTiles(stage) : []), [stage]);
+  const columns: string[][] = useMemo(() => (stage ? buildColumns(stage) : []), [stage]);
 
   const later = (fn: () => void, ms: number) => {
     const id = window.setTimeout(fn, ms);
@@ -69,14 +77,14 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
   };
   useEffect(() => () => timers.current.forEach(t => window.clearTimeout(t)), []);
 
-  const resetStageState = useCallback((s: NonNullable<typeof stage>) => {
-    setSelectedIds([]);
-    setSolved(s.clues.map(() => false));
-    setSolvedTileIds([]);
-    setRevealed(s.clues.map(() => 0));
-    setHintTileId(null);
-    setShake(false);
-    setLocked(false);
+  const resetStageState = useCallback((st: NonNullable<typeof stage>) => {
+    const cols = buildColumns(st);
+    setIndexes(initialIndexes(st, cols));
+    setDragRows(cols.map(() => 0));
+    setDraggingCol(null);
+    setSolved(st.clues.map(() => false));
+    setHinted({});
+    setPulseCol(null);
     setRewardXp(0);
   }, []);
 
@@ -117,60 +125,73 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
     })();
   }, [stage, stageNumber, username, onUpdateUser, resetStageState]);
 
-  const tileById = useMemo(() => new Map(tiles.map(t => [t.id, t])), [tiles]);
-
   const unsolvedIndexes = stage ? stage.clues.map((_, i) => i).filter(i => !solved[i]) : [];
+  const playing = phase === 'playing';
 
-  const onTileTap = (tile: LetterTile) => {
-    if (!stage || phase !== 'playing' || locked) return;
-    if (solvedTileIds.includes(tile.id)) return;
-
-    // tapping a picked letter sends it back home
-    if (selectedIds.includes(tile.id)) {
-      sounds.playTap();
-      setSelectedIds(ids => ids.filter(id => id !== tile.id));
-      return;
+  // A word is accepted the moment the letters on the strip (read right → left) spell an unsolved answer
+  useEffect(() => {
+    if (!stage || !playing || indexes.length !== columns.length || draggingCol !== null) return;
+    const word = wordAtStrip(columns, indexes);
+    const m = matchWord(word, unsolvedIndexes.map(i => stage.clues[i].answer));
+    if (m === -1) return;
+    const clueIndex = unsolvedIndexes[m];
+    const nextSolved = solved.map((v, i) => (i === clueIndex ? true : v));
+    sounds.playWordFound?.();
+    setSolved(nextSolved);
+    if (nextSolved.every(Boolean)) {
+      later(() => completeStage(), 900);
     }
-    if (selectedIds.length >= MAX_STRIP_SLOTS) return;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [indexes, draggingCol]);
 
-    sounds.playTap();
-    const next = [...selectedIds, tile.id];
-    setSelectedIds(next);
-    if (hintTileId === tile.id) setHintTileId(null);
+  const pitchPx = () => ((areaRef.current?.clientHeight || 400) * ROW_PITCH) / 100;
 
-    const chars = next.map(id => tileById.get(id)?.char || '');
-    const result = evaluateSelection(chars, unsolvedIndexes.map(i => stage.clues[i].answer));
+  const onColumnPointerDown = (col: number) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!playing) return;
+    (e.currentTarget as HTMLDivElement).setPointerCapture?.(e.pointerId);
+    dragInfo.current = { col, startY: e.clientY, lastY: e.clientY, lastT: performance.now(), vel: 0, moved: false };
+    setDraggingCol(col);
+  };
 
-    if (result.status === 'match') {
-      const clueIndex = unsolvedIndexes[result.clueIndex];
-      setLocked(true);
-      const nextSolved = solved.map((v, i) => (i === clueIndex ? true : v));
-      later(() => {
-        sounds.playWordFound?.();
-        setSolved(nextSolved);
-        setSolvedTileIds(prev => [...prev, ...next]);
-        // letters rest in the strip (green) for a moment, then settle home in solved-green
-        later(() => {
-          setSelectedIds([]);
-          if (nextSolved.every(Boolean)) {
-            later(() => completeStage(), FLY_MS + 150);
-          } else {
-            setLocked(false);
-          }
-        }, 650);
-      }, FLY_MS);
-    } else if (result.status === 'wrong') {
-      setLocked(true);
-      later(() => {
-        sounds.playError();
-        setShake(true);
-        later(() => {
-          setShake(false);
-          setSelectedIds([]); // letters glide back to their original places
-          later(() => setLocked(false), FLY_MS);
-        }, 450);
-      }, FLY_MS);
+  const onColumnPointerMove = (col: number) => (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragInfo.current;
+    if (!d || d.col !== col) return;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dy) > 6) d.moved = true;
+    const now = performance.now();
+    const dt = Math.max(1, now - d.lastT);
+    d.vel = ((e.clientY - d.lastY) / pitchPx()) / (dt / 1000);
+    d.lastY = e.clientY;
+    d.lastT = now;
+    const len = columns[col].length;
+    const rows = clampDragRows(indexes[col] ?? 0, dy / pitchPx(), len);
+    setDragRows(r => r.map((v, i) => (i === col ? rows : v)));
+  };
+
+  const finishDrag = (col: number, e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const d = dragInfo.current;
+    if (!d || d.col !== col) return;
+    dragInfo.current = null;
+    const len = columns[col].length;
+    const current = indexes[col] ?? 0;
+    let target = current;
+    if (!cancelled) {
+      if (d.moved) {
+        const rows = clampDragRows(current, (e.clientY - d.startY) / pitchPx(), len);
+        target = indexAfterDrag(current, rows, d.vel, len);
+      } else {
+        // a tap on a letter scrolls that letter onto the strip
+        const rect = areaRef.current?.getBoundingClientRect();
+        if (rect && rect.height > 0) {
+          const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+          target = clampIndex(current + Math.round((yPct - STRIP_Y) / ROW_PITCH), len);
+        }
+      }
     }
+    if (target !== current) sounds.playTap();
+    setDraggingCol(null);
+    setDragRows(r => r.map((v, i) => (i === col ? 0 : v)));
+    setIndexes(ix => ix.map((v, i) => (i === col ? target : v)));
   };
 
   const completeStage = async () => {
@@ -200,8 +221,8 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
   };
 
   const onLamp = async () => {
-    if (!stage || phase !== 'playing' || locked) return;
-    const hint = pickHint(stage, solved, revealed, tiles, [...solvedTileIds, ...selectedIds]);
+    if (!stage || !playing) return;
+    const hint = pickHint(stage, columns, indexes, solved);
     if (!hint) return;
     try {
       const res = await fetch('/api/word-reveal/hint', {
@@ -218,9 +239,11 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
         return;
       }
       sounds.playHint?.();
-      setRevealed(r => r.map((v, i) => (i === hint.clueIndex ? Math.max(v, hint.letterIndex + 1) : v)));
-      setHintTileId(hint.tileId);
-      later(() => setHintTileId(null), 4000);
+      // the column scrolls by itself to the right letter and the clue shows it
+      setIndexes(ix => ix.map((v, i) => (i === hint.column ? hint.targetIndex : v)));
+      setHinted(h => ({ ...h, [hint.clueIndex]: Array.from(new Set([...(h[hint.clueIndex] || []), hint.column])) }));
+      setPulseCol(hint.column);
+      later(() => setPulseCol(null), 1200);
     } catch {
       setMessage('تعذر الاتصال بالخادم');
       later(() => setMessage(''), 2500);
@@ -276,7 +299,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
             {stage.clues.map((c, i) => {
               const letters = splitAnswer(c.answer);
               const isSolved = Boolean(solved[i]);
-              const shown = revealed[i] || 0;
+              const shownCols = hinted[i] || [];
               return (
                 <div key={i} className="flex items-center justify-between gap-3 min-h-[2.75rem]" data-testid={`clue-${i}`}>
                   <div className="flex items-center gap-3 min-w-0">
@@ -301,12 +324,12 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
                     >
                       {c.answer}
                     </span>
-                  ) : shown > 0 ? (
+                  ) : shownCols.length > 0 ? (
                     <span
                       className="px-4 py-1 rounded-full text-base font-black tracking-widest border border-dashed"
                       style={{ color: THEME.letterHint, borderColor: THEME.letterHint }}
                     >
-                      {letters.map((l, k) => (k < shown ? l : '•')).join(' ')}
+                      {letters.map((l, k) => (shownCols.includes(k) ? l : '•')).join(' ')}
                     </span>
                   ) : null}
                 </div>
@@ -315,18 +338,17 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
           </div>
 
           {/* stage 1 tutorial hint, like the reference */}
-          {stageNumber === 1 && phase === 'playing' && !solved.some(Boolean) && (
+          {stageNumber === 1 && playing && !solved.some(Boolean) && (
             <div className="w-full py-2.5 text-center font-black text-white/90 bg-white/10 text-lg" data-testid="word-reveal-tutorial">
               إكتب كلمة «{stage.clues[0].answer}»
             </div>
           )}
 
-          {/* letters area */}
-          <div data-testid="word-reveal-area" className="relative flex-1 w-full min-h-[22rem]">
-            {/* the white strip, full width, in the middle of the area */}
+          {/* letters area: columns side by side, each one scrolls up/down under the finger */}
+          <div ref={areaRef} data-testid="word-reveal-area" className="relative flex-1 w-full min-h-[22rem] overflow-hidden">
             <div
               data-testid="word-reveal-strip"
-              className={`absolute inset-x-0 ${shake ? 'wr-shake' : ''}`}
+              className="absolute inset-x-0"
               style={{
                 top: `${STRIP_Y - STRIP_HALF_HEIGHT}%`,
                 height: `${STRIP_HALF_HEIGHT * 2}%`,
@@ -334,34 +356,63 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
                 boxShadow: '0 2px 10px rgba(0,0,0,0.25)'
               }}
             />
-            {tiles.map(tile => {
-              const pos = tilePosition(tile, selectedIds);
-              const isSolvedTile = solvedTileIds.includes(tile.id);
-              const color = pos.inStrip ? THEME.letterPicked : isSolvedTile ? THEME.letterSolved : tile.id === hintTileId ? THEME.letterHint : THEME.letter;
+            {columns.map((col, c) => {
+              const idx = indexes[c] ?? 0;
+              const drag = dragRows[c] ?? 0;
+              const dragging = draggingCol === c;
               return (
-                <button
-                  key={tile.id}
-                  type="button"
-                  data-testid="word-reveal-tile"
-                  data-letter={tile.char}
-                  data-in-strip={pos.inStrip ? '1' : '0'}
-                  data-solved={isSolvedTile ? '1' : '0'}
-                  onClick={() => onTileTap(tile)}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 flex items-center justify-center font-black cursor-pointer bg-transparent border-0 p-0"
+                <div
+                  key={c}
+                  data-testid="word-reveal-column"
+                  data-column={c}
+                  onPointerDown={onColumnPointerDown(c)}
+                  onPointerMove={onColumnPointerMove(c)}
+                  onPointerUp={e => finishDrag(c, e)}
+                  onPointerCancel={e => finishDrag(c, e, true)}
+                  className="absolute top-0 bottom-0 cursor-grab"
                   style={{
-                    left: `${pos.x}%`,
-                    top: `${pos.y}%`,
-                    color,
-                    fontSize: 'clamp(2.1rem, 9vw, 2.9rem)',
-                    lineHeight: 1,
-                    zIndex: pos.inStrip ? 3 : 2,
-                    transition: `left ${FLY_MS}ms cubic-bezier(0.22, 0.85, 0.3, 1), top ${FLY_MS}ms cubic-bezier(0.22, 0.85, 0.3, 1), color 0.3s ease, transform 0.3s ease`,
-                    textShadow: pos.inStrip ? 'none' : '0 2px 6px rgba(0,0,0,0.45)',
-                    animation: tile.id === hintTileId ? 'wr-pulse 0.9s ease-in-out infinite' : undefined
+                    left: `${columnX(c, columns.length)}%`,
+                    width: `${Math.min(14, 86 / columns.length)}%`,
+                    transform: 'translateX(-50%)',
+                    touchAction: 'none',
+                    zIndex: 2
                   }}
                 >
-                  {tile.char}
-                </button>
+                  {col.map((letter, i) => {
+                    const y = letterY(i, idx, drag);
+                    const atStrip = Math.abs(y - STRIP_Y) < ROW_PITCH / 2;
+                    const isSolvedCell = isCellSolved(stage, solved, c, letter);
+                    const color = isSolvedCell
+                      ? atStrip ? THEME.letterSolvedStrip : THEME.letterSolved
+                      : atStrip ? THEME.letterStrip : THEME.letter;
+                    return (
+                      <div
+                        key={`${c}_${i}`}
+                        data-testid="word-reveal-tile"
+                        data-letter={letter}
+                        data-letter-index={i}
+                        data-column={c}
+                        data-in-strip={i === idx ? '1' : '0'}
+                        data-solved={isSolvedCell ? '1' : '0'}
+                        className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 flex items-center justify-center font-black"
+                        style={{
+                          top: `${y}%`,
+                          color,
+                          fontSize: 'clamp(2.1rem, 9vw, 2.9rem)',
+                          lineHeight: 1,
+                          opacity: y < -6 || y > 106 ? 0 : 1,
+                          transition: dragging
+                            ? 'color 0.25s ease'
+                            : `top ${SNAP_MS}ms cubic-bezier(0.22, 0.85, 0.3, 1), color 0.3s ease, opacity 0.2s ease`,
+                          textShadow: atStrip ? 'none' : '0 2px 6px rgba(0,0,0,0.45)',
+                          animation: pulseCol === c && i === idx ? 'wr-pulse 0.6s ease-in-out 2' : undefined
+                        }}
+                      >
+                        {letter}
+                      </div>
+                    );
+                  })}
+                </div>
               );
             })}
           </div>
@@ -438,9 +489,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
       )}
 
       <style>{`
-        @keyframes wr-shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-10px)} 40%{transform:translateX(10px)} 60%{transform:translateX(-7px)} 80%{transform:translateX(7px)} }
-        .wr-shake { animation: wr-shake 0.45s ease-in-out; background: #fecaca !important; }
-        @keyframes wr-pulse { 0%,100%{transform:translate(-50%,-50%) scale(1)} 50%{transform:translate(-50%,-50%) scale(1.25)} }
+        @keyframes wr-pulse { 0%,100%{transform:translate(-50%,-50%) scale(1)} 50%{transform:translate(-50%,-50%) scale(1.3)} }
       `}</style>
     </div>
   );

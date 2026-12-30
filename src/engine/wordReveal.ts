@@ -1,6 +1,10 @@
 /**
  * «طلّع الكلمة» – pure game logic (no React, no network).
- * Stages are plain data (src/data/wordRevealStages.ts): adding stages never needs engine changes.
+ *
+ * The board is a set of vertical letter COLUMNS next to each other (one column per letter of the answers).
+ * The player scrolls every column up/down; the letters that sit on the white strip in the middle, read from
+ * right to left, form the word. Stages are plain data (src/data/wordRevealStages.ts): adding stages never
+ * needs engine changes. All answers of one stage have the same length (= number of columns).
  */
 
 export interface WordRevealClue {
@@ -12,32 +16,17 @@ export interface WordRevealStageData {
   /** 1-based stage number (stage N is unlocked after N-1 is completed) */
   id: number;
   clues: WordRevealClue[];
-  /** Optional explicit letter pool. When omitted the pool = every answer letter + a few decoys. */
-  letters?: string[];
-  /** Number of decoy letters when `letters` is omitted (default grows with the stage number, max 6) */
+  /** Extra decoy letters added to every column (default grows slowly with the stage number, max 2) */
   decoys?: number;
 }
 
-export interface LetterTile {
-  /** unique id of this physical copy of the letter (so repeated letters are supported) */
-  id: string;
-  char: string;
-  /** home position in % of the letters area (centre of the tile) */
-  x: number;
-  y: number;
-}
-
-export type SelectionResult =
-  | { status: 'pending' }
-  | { status: 'match'; clueIndex: number }
-  | { status: 'wrong' };
-
-/** y (in % of the letters area) of the white selection strip centre (the middle of the area), and its half height */
+/** y (in % of the letters area) of the white strip centre, and its half height */
 export const STRIP_Y = 50;
 export const STRIP_HALF_HEIGHT = 5.6;
-/** letters sit in 3 (or 4 for big pools) columns × 7 rows, the strip covers the middle row */
-export const GRID_ROWS_Y = [14, 26, 38, 50, 62, 74, 86];
-export const MAX_STRIP_SLOTS = 8;
+/** vertical distance between two letters of a column (in % of the area height) */
+export const ROW_PITCH = 12;
+export const MIN_COLUMNS = 3;
+export const MAX_COLUMNS = 6;
 
 /** Removes tashkeel / tatweel and unifies the alef & yaa forms, so comparison is forgiving but display keeps the original char */
 export function normalizeRevealLetter(input: string): string {
@@ -52,7 +41,7 @@ export function splitAnswer(answer: string): string[] {
   return Array.from(String(answer || '').replace(/[\s\u064B-\u065F\u0670\u0640]/g, ''));
 }
 
-/** Small deterministic PRNG so the same stage always has the same scatter */
+/** Small deterministic PRNG so the same stage always starts with the same scatter */
 export function seededRandom(seed: number): () => number {
   let a = (seed * 2654435761) >>> 0;
   return () => {
@@ -66,126 +55,145 @@ export function seededRandom(seed: number): () => number {
 
 const DECOY_POOL = ['ا', 'ل', 'ن', 'م', 'ر', 'ت', 'ب', 'ك', 'ه', 'و', 'ي', 'د', 'ح', 'ع', 'س', 'ق', 'ف', 'ج'];
 
-/** The multiset of letters shown to the player for a stage (answers' letters + decoys, or the explicit pool) */
-export function buildStageLetters(stage: WordRevealStageData): string[] {
-  if (Array.isArray(stage.letters) && stage.letters.length > 0) return [...stage.letters];
-  const letters: string[] = [];
-  stage.clues.forEach(c => letters.push(...splitAnswer(c.answer)));
+/** Number of columns = letters per answer */
+export function columnCount(stage: WordRevealStageData): number {
+  return stage.clues.length ? splitAnswer(stage.clues[0].answer).length : 0;
+}
+
+/**
+ * Column c (0 = first letter of the words, drawn on the RIGHT) holds the distinct c-th letters of every answer
+ * (+ optional decoys), in a shuffled order.
+ */
+export function buildColumns(stage: WordRevealStageData): string[][] {
+  const n = columnCount(stage);
   const rnd = seededRandom(stage.id * 7919 + 13);
-  const decoyCount = Math.max(0, Math.min(6, stage.decoys ?? 1 + Math.floor(stage.id / 3)));
-  const have = new Set(letters.map(normalizeRevealLetter));
-  const pool = DECOY_POOL.filter(l => !have.has(l));
-  const source = pool.length >= decoyCount ? pool : DECOY_POOL;
-  for (let i = 0; i < decoyCount; i++) {
-    const idx = Math.floor(rnd() * source.length);
-    letters.push(source[idx]);
+  const decoyCount = Math.max(0, Math.min(2, stage.decoys ?? Math.floor(stage.id / 5)));
+  const columns: string[][] = [];
+  for (let c = 0; c < n; c++) {
+    const letters: string[] = [];
+    const seen = new Set<string>();
+    stage.clues.forEach(cl => {
+      const ch = splitAnswer(cl.answer)[c];
+      const key = normalizeRevealLetter(ch);
+      if (ch && !seen.has(key)) {
+        seen.add(key);
+        letters.push(ch);
+      }
+    });
+    for (let d = 0; d < decoyCount; d++) {
+      const pool = DECOY_POOL.filter(l => !seen.has(normalizeRevealLetter(l)));
+      const pick = pool[Math.floor(rnd() * pool.length)];
+      if (pick) {
+        seen.add(normalizeRevealLetter(pick));
+        letters.push(pick);
+      }
+    }
+    // shuffle
+    const shuffled = letters.map(l => ({ l, k: rnd() })).sort((a, b) => a.k - b.k).map(o => o.l);
+    columns.push(shuffled);
   }
-  return letters;
+  return columns;
 }
 
-/**
- * Scatters the letter pool irregularly over a 3-column (4 for big pools) × 7-row grid, like the reference game:
- * rows above the strip, the strip row itself, and rows below. Cells are picked at random (seeded per stage) and
- * lightly jittered, so every stage has its own uneven layout and no two tiles ever overlap.
- */
-export function layoutLetterTiles(stage: WordRevealStageData): LetterTile[] {
-  const chars = buildStageLetters(stage);
+export function clampIndex(i: number, len: number): number {
+  return Math.max(0, Math.min(Math.max(0, len - 1), Math.round(i)));
+}
+
+/** The letters on the strip, from the first column (rightmost) to the last */
+export function wordAtStrip(columns: string[][], indexes: number[]): string[] {
+  return columns.map((col, c) => col[clampIndex(indexes[c] ?? 0, col.length)] ?? '');
+}
+
+/** Index of the unsolved answer equal to the letters on the strip, or -1 */
+export function matchWord(word: string[], unsolvedAnswers: string[]): number {
+  if (word.length === 0 || word.some(l => !l)) return -1;
+  const picked = word.map(normalizeRevealLetter).join('');
+  return unsolvedAnswers.findIndex(a => splitAnswer(a).map(normalizeRevealLetter).join('') === picked);
+}
+
+/** Starting scroll position of every column (seeded); never starts on a ready-made answer */
+export function initialIndexes(stage: WordRevealStageData, columns: string[][]): number[] {
   const rnd = seededRandom(stage.id * 104729 + 7);
-  const cols = chars.length <= 15 ? [36, 50, 64] : [29, 43, 57, 71];
-  const cells: { x: number; y: number }[] = [];
-  GRID_ROWS_Y.forEach(y => cols.forEach(x => cells.push({ x, y })));
-  // random cells, but never leave a row empty-handed with another row crowded: shuffle and take N
-  const shuffled = cells.map(c => ({ c, k: rnd() })).sort((a, b) => a.k - b.k).map(o => o.c);
-  const chosen = shuffled.slice(0, Math.min(chars.length, shuffled.length));
-  // shuffle which letter goes to which cell, so neighbours are not the answers' order
-  const letterOrder = chars.map((c, i) => ({ c, i, k: rnd() })).sort((a, b) => a.k - b.k);
-  const tiles: LetterTile[] = letterOrder.map((o, n) => {
-    const cell = chosen[n] || { x: 50, y: 50 };
-    const jx = (rnd() - 0.5) * 3;
-    const jy = (rnd() - 0.5) * 3;
-    return {
-      id: `t${stage.id}_${o.i}`,
-      char: o.c,
-      x: Math.round((cell.x + jx) * 10) / 10,
-      y: Math.round((cell.y + jy) * 10) / 10
-    };
-  });
-  // stable DOM order = pool order
-  return tiles.sort((a, b) => Number(a.id.split('_')[1]) - Number(b.id.split('_')[1]));
+  const answers = stage.clues.map(c => c.answer);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const idx = columns.map(col => Math.floor(rnd() * col.length));
+    if (matchWord(wordAtStrip(columns, idx), answers) === -1) return idx;
+  }
+  return columns.map(() => 0);
 }
 
-/** Position (in %) of the k-th selected letter inside the strip when n letters are selected. First letter = rightmost (RTL). */
-export function stripSlotPosition(k: number, n: number): { x: number; y: number } {
-  const count = Math.max(1, Math.min(n, MAX_STRIP_SLOTS));
-  const step = Math.min(14, 86 / count);
-  const x = 50 + ((count - 1) / 2 - k) * step;
-  return { x: Math.round(x * 10) / 10, y: STRIP_Y };
+/** x (in % of the area) of column c out of n. Column 0 is the rightmost (Arabic reading order). */
+export function columnX(c: number, n: number): number {
+  const step = Math.min(14, 86 / Math.max(1, n));
+  return Math.round((50 + ((n - 1) / 2 - c) * step) * 10) / 10;
 }
 
-/** Where a tile is drawn right now: home position, or its slot in the strip when selected */
-export function tilePosition(
-  tile: LetterTile,
-  selectedIds: string[]
-): { x: number; y: number; inStrip: boolean } {
-  const k = selectedIds.indexOf(tile.id);
-  if (k === -1) return { x: tile.x, y: tile.y, inStrip: false };
-  const p = stripSlotPosition(k, selectedIds.length);
-  return { ...p, inStrip: true };
+/** y (in %) of the i-th letter of a column whose strip index is `index`, while it is dragged by `dragRows` rows */
+export function letterY(i: number, index: number, dragRows = 0): number {
+  return STRIP_Y + (i - index + dragRows) * ROW_PITCH;
 }
 
 /**
- * Compares the picked letter sequence with the not-yet-solved answers.
- * - match: the sequence equals an unsolved answer
- * - wrong: the sequence is as long as the longest unsolved answer (or the strip is full) without matching
- * - pending: keep picking
+ * New resting index after a drag: the column follows the finger (`dragRows` > 0 means the letters moved DOWN,
+ * so an earlier letter reaches the strip) with a little inertia from the release velocity (rows / second).
  */
-export function evaluateSelection(selectedChars: string[], unsolvedAnswers: string[]): SelectionResult {
-  if (selectedChars.length === 0 || unsolvedAnswers.length === 0) return { status: 'pending' };
-  const picked = selectedChars.map(normalizeRevealLetter).join('');
-  const normalized = unsolvedAnswers.map(a => splitAnswer(a).map(normalizeRevealLetter).join(''));
-  const idx = normalized.findIndex(a => a === picked);
-  if (idx !== -1) return { status: 'match', clueIndex: idx };
-  const longest = Math.max(...normalized.map(a => Array.from(a).length));
-  if (selectedChars.length >= Math.min(longest, MAX_STRIP_SLOTS)) return { status: 'wrong' };
-  return { status: 'pending' };
+export function indexAfterDrag(index: number, dragRows: number, velocityRows: number, len: number): number {
+  return clampIndex(index - dragRows - velocityRows * 0.12, len);
 }
 
-/** Checks a stage definition is playable: every answer letter exists in the pool (respecting repeated letters) */
-export function validateStage(stage: WordRevealStageData): string[] {
-  const problems: string[] = [];
-  if (!stage.clues?.length) problems.push(`stage ${stage.id}: no clues`);
-  const pool = buildStageLetters(stage).map(normalizeRevealLetter);
-  const available = new Map<string, number>();
-  pool.forEach(l => available.set(l, (available.get(l) || 0) + 1));
-  const answers = stage.clues.map(c => splitAnswer(c.answer).map(normalizeRevealLetter));
-  const need = new Map<string, number>();
-  answers.forEach(a => a.forEach(l => need.set(l, (need.get(l) || 0) + 1)));
-  need.forEach((n, l) => {
-    if ((available.get(l) || 0) < n) problems.push(`stage ${stage.id}: letter ${l} needs ${n} copies`);
-  });
-  const seen = new Set<string>();
-  answers.forEach(a => {
-    const k = a.join('');
-    if (seen.has(k)) problems.push(`stage ${stage.id}: duplicate answer ${k}`);
-    seen.add(k);
-    if (a.length > MAX_STRIP_SLOTS) problems.push(`stage ${stage.id}: answer longer than ${MAX_STRIP_SLOTS} letters`);
-  });
-  return problems;
+/** Limits how far a column may be dragged past its first / last letter */
+export function clampDragRows(index: number, dragRows: number, len: number): number {
+  const lo = index - (len - 1 + 0.45); // dragging up
+  const hi = index + 0.45; // dragging down
+  return Math.max(lo, Math.min(hi, dragRows));
 }
 
-/** Picks which letter the lamp reveals: the next unrevealed letter of the first unsolved clue */
+/** A letter of column c is "used" (drawn green) when it is the c-th letter of an already solved answer */
+export function isCellSolved(stage: WordRevealStageData, solved: boolean[], c: number, letter: string): boolean {
+  const key = normalizeRevealLetter(letter);
+  return stage.clues.some((cl, k) => solved[k] && normalizeRevealLetter(splitAnswer(cl.answer)[c]) === key);
+}
+
+/** The lamp: first unsolved clue → first column (from the right) that does not show the right letter yet */
 export function pickHint(
   stage: WordRevealStageData,
-  solved: boolean[],
-  revealed: number[],
-  tiles: LetterTile[],
-  usedTileIds: string[]
-): { clueIndex: number; letterIndex: number; tileId: string | null } | null {
+  columns: string[][],
+  indexes: number[],
+  solved: boolean[]
+): { clueIndex: number; column: number; targetIndex: number } | null {
   const clueIndex = stage.clues.findIndex((_, i) => !solved[i]);
   if (clueIndex === -1) return null;
   const letters = splitAnswer(stage.clues[clueIndex].answer);
-  const letterIndex = Math.min(revealed[clueIndex] || 0, letters.length - 1);
-  const want = normalizeRevealLetter(letters[letterIndex]);
-  const tile = tiles.find(t => !usedTileIds.includes(t.id) && normalizeRevealLetter(t.char) === want);
-  return { clueIndex, letterIndex, tileId: tile ? tile.id : null };
+  const current = wordAtStrip(columns, indexes);
+  for (let c = 0; c < letters.length; c++) {
+    if (normalizeRevealLetter(current[c]) !== normalizeRevealLetter(letters[c])) {
+      const targetIndex = columns[c].findIndex(l => normalizeRevealLetter(l) === normalizeRevealLetter(letters[c]));
+      return { clueIndex, column: c, targetIndex: Math.max(0, targetIndex) };
+    }
+  }
+  return null; // the strip already shows this answer
+}
+
+/** Checks a stage definition is playable */
+export function validateStage(stage: WordRevealStageData): string[] {
+  const problems: string[] = [];
+  if (!stage.clues?.length) return [`stage ${stage.id}: no clues`];
+  const n = columnCount(stage);
+  if (n < MIN_COLUMNS || n > MAX_COLUMNS) problems.push(`stage ${stage.id}: answers must have ${MIN_COLUMNS}-${MAX_COLUMNS} letters`);
+  const seen = new Set<string>();
+  stage.clues.forEach(c => {
+    const letters = splitAnswer(c.answer);
+    if (letters.length !== n) problems.push(`stage ${stage.id}: "${c.answer}" is not ${n} letters`);
+    const key = letters.map(normalizeRevealLetter).join('');
+    if (seen.has(key)) problems.push(`stage ${stage.id}: duplicate answer ${c.answer}`);
+    seen.add(key);
+    if (normalizeRevealLetter(c.clue).includes(key)) problems.push(`stage ${stage.id}: clue reveals "${c.answer}"`);
+  });
+  const columns = buildColumns(stage);
+  stage.clues.forEach(c => {
+    splitAnswer(c.answer).forEach((ch, i) => {
+      if (!columns[i]?.some(l => normalizeRevealLetter(l) === normalizeRevealLetter(ch))) problems.push(`stage ${stage.id}: letter ${ch} missing in column ${i}`);
+    });
+  });
+  return problems;
 }

@@ -13,9 +13,7 @@ export const WORD_REVEAL_STAGES: WordRevealStageData[] = [
       { clue: 'حيوان ضخم', answer: 'فيل' },
       { clue: 'طائر ليلي', answer: 'بوم' },
       { clue: 'من الحبوب', answer: 'عدس' }
-    ],
-    // explicit pool for the tutorial stage: 12 answer letters + 2 decoys
-    letters: ['ع', 'س', 'ل', 'ف', 'ي', 'ل', 'ب', 'و', 'م', 'ع', 'د', 'س', 'ن', 'ر']
+    ]
   },
   {
     id: 2,
@@ -39,63 +37,63 @@ export const WORD_REVEAL_STAGES: WordRevealStageData[] = [
     id: 4,
     clues: [
       { clue: 'نقرأ فيه', answer: 'كتاب' },
-      { clue: 'نكتب به', answer: 'قلم' },
-      { clue: 'ندخل منه البيت', answer: 'باب' },
-      { clue: 'ننام عليه', answer: 'سرير' }
+      { clue: 'ننام عليه', answer: 'سرير' },
+      { clue: 'يسير على السكة', answer: 'قطار' },
+      { clue: 'يركبه الفارس', answer: 'حصان' }
     ]
   },
   {
     id: 5,
     clues: [
-      { clue: 'ملك الغابة', answer: 'أسد' },
-      { clue: 'يركبه الفارس', answer: 'حصان' },
-      { clue: 'يعوي في الليل', answer: 'ذئب' },
-      { clue: 'قط كبير مخطط', answer: 'نمر' }
+      { clue: 'فصل البرد', answer: 'شتاء' },
+      { clue: 'فصل الزهور', answer: 'ربيع' },
+      { clue: 'تتساقط فيه الأوراق', answer: 'خريف' },
+      { clue: 'بلدنا الحبيب', answer: 'كويت' }
     ]
   },
   {
     id: 6,
     clues: [
-      { clue: 'لا حياة بدونه', answer: 'ماء' },
-      { clue: 'تحرق الحطب', answer: 'نار' },
       { clue: 'نتنفسه', answer: 'هواء' },
-      { clue: 'نزرع فيه', answer: 'تراب' }
+      { clue: 'نزرع فيه', answer: 'تراب' },
+      { clue: 'يوجد داخل المحار', answer: 'لؤلؤ' },
+      { clue: 'ينزل تحت الماء بحثاً عن الكنوز', answer: 'غواص' }
     ]
   },
   {
     id: 7,
     clues: [
-      { clue: 'يوجد داخل المحار', answer: 'لؤلؤ' },
-      { clue: 'الذهب الأسود', answer: 'نفط' },
-      { clue: 'ينزل تحت الماء بحثاً عن الكنوز', answer: 'غواص' },
-      { clue: 'يسير في البحر', answer: 'سفينة' }
+      { clue: 'فاكهة حمراء أو خضراء', answer: 'تفاح' },
+      { clue: 'تعطينا الحليب', answer: 'بقرة' },
+      { clue: 'نأكل بيضها', answer: 'دجاج' },
+      { clue: 'تقلع منه الطائرات', answer: 'مطار' }
     ]
   },
   {
     id: 8,
     clues: [
-      { clue: 'فاكهة حمراء أو خضراء', answer: 'تفاح' },
-      { clue: 'فاكهة صفراء مقوسة', answer: 'موز' },
-      { clue: 'عناقيد تتدلى', answer: 'عنب' },
-      { clue: 'غني بفيتامين سي', answer: 'برتقال' }
+      { clue: 'تسير في البحر', answer: 'سفينة' },
+      { clue: 'تحلق في السماء', answer: 'طائرة' },
+      { clue: 'مركبة بأربع عجلات', answer: 'سيارة' },
+      { clue: 'مكان فيه أشجار وزهور', answer: 'حديقة' }
     ]
   },
   {
     id: 9,
     clues: [
-      { clue: 'فصل البرد', answer: 'شتاء' },
-      { clue: 'فصل الحر', answer: 'صيف' },
-      { clue: 'فصل الزهور', answer: 'ربيع' },
-      { clue: 'تتساقط فيه الأوراق', answer: 'خريف' }
+      { clue: 'تحفظ الطعام بارداً', answer: 'ثلاجة' },
+      { clue: 'فيها كتب كثيرة', answer: 'مكتبة' },
+      { clue: 'مركبة كبيرة للحمل', answer: 'شاحنة' },
+      { clue: 'حشرة ملونة لها جناحان', answer: 'فراشة' }
     ]
   },
   {
     id: 10,
     clues: [
-      { clue: 'تحلق في السماء', answer: 'طائرة' },
-      { clue: 'تسير على السكة', answer: 'قطار' },
-      { clue: 'مركبة بأربع عجلات', answer: 'سيارة' },
-      { clue: 'مكان التعلم', answer: 'مدرسة' }
+      { clue: 'نشرب فيه القهوة', answer: 'فنجان' },
+      { clue: 'نشاهد عليه البرامج', answer: 'تلفاز' },
+      { clue: 'أكبر من القرية', answer: 'مدينة' },
+      { clue: 'طائر صغير يغرّد', answer: 'عصفور' }
     ]
   }
 ];
