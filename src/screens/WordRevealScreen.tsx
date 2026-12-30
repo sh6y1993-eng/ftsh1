@@ -289,8 +289,8 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
   return (
     <div
       data-testid="word-reveal-screen"
-      className="safe-screen min-h-dvh w-full relative overflow-hidden flex flex-col select-none"
-      style={{ background: THEME.base }}
+      className="safe-screen fixed inset-0 w-full h-dvh overflow-hidden flex flex-col select-none"
+      style={{ background: THEME.base, minHeight: 0, height: '100dvh', overscrollBehavior: 'none', touchAction: 'none' }}
       dir="rtl"
     >
       {/* artwork: sky + city is anchored to the top, water + coffee set to the bottom, the water colour fills the gap on tall screens */}
@@ -473,7 +473,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
           )}
 
           {/* letters area: columns side by side, each one scrolls up/down under the finger */}
-          <div ref={areaRef} data-testid="word-reveal-area" className="relative z-10 flex-1 w-full min-h-[22rem] overflow-hidden mt-1">
+          <div ref={areaRef} data-testid="word-reveal-area" className="relative z-10 flex-1 w-full min-h-0 overflow-hidden mt-1">
             {/* soft round plate behind the letters */}
             <div
               aria-hidden

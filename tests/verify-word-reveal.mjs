@@ -88,6 +88,7 @@ const ART_FILES = ['bg', 'board', 'back', 'settings', 'hint'];
 check('design artwork from the supplied sheet is bundled (public/assets/word-reveal) and wired into the screen', ART_FILES.every(n => fs.existsSync(new URL(`../public/assets/word-reveal/${n}.webp`, import.meta.url)) && scr.includes(`/assets/word-reveal/${n}.webp`)));
 check('artwork stays small for the app size (all word-reveal images < 150 KB)', ART_FILES.every(n => fs.statSync(new URL(`../public/assets/word-reveal/${n}.webp`, import.meta.url)).size < 150 * 1024));
 check('header like the design: back + lamp (with live hint count) on the left, stage pill in the middle, settings on the right', /dir="ltr"/.test(scr) && /word-reveal-hint-count/.test(scr) && /word-reveal-settings/.test(scr) && /onNavigate\('SETTINGS'\)/.test(scr));
+check('page is a fixed picture: no vertical page scroll or bounce', /fixed inset-0/.test(scr) && /overflow-hidden/.test(scr) && /overscrollBehavior: 'none'/.test(scr) && !/min-h-dvh/.test(scr));
 check('clue board is the parchment artwork with a check box and a lime answer capsule per clue', /ART\.board/.test(scr) && /BOARD_ROWS_Y/.test(scr) && /TILE_STYLE/.test(scr));
 check('answers are only rendered after the clue is solved', /isSolved \? \(/.test(scr) && /\{c\.answer\}/.test(scr));
 check('stage start/complete/lamp go through the server (energy 2 per game, progress, hints)', /api\/word-reveal\/start/.test(scr) && /api\/word-reveal\/complete/.test(scr) && /api\/word-reveal\/hint/.test(scr));
