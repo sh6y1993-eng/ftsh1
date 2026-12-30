@@ -111,6 +111,22 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
       setActionMsg('حدث خطأ أثناء الاتصال بالخادم');
     }
   };
+  const [voiceForm, setVoiceForm] = useState({ username: '', a: '', b: '' });
+  const callVoiceAdmin = async (path: string, body: Record<string, unknown>, okText: string) => {
+    if (!adminToken) return;
+    setActionMsg('');
+    try {
+      const res = await apiFetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => null);
+      setActionMsg(data?.success ? okText : (data?.error || 'تعذر التنفيذ'));
+    } catch {
+      setActionMsg('حدث خطأ أثناء الاتصال بالخادم');
+    }
+  };
   const handleGrantLevels = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToken) return;
@@ -374,6 +390,22 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
             <button type="button" onClick={handleLookup} data-testid="lookup-account" className="w-full py-2.5 rounded-xl bg-slate-700 text-white font-black text-sm cursor-pointer">بحث عن الحساب وتعبئة المعرّف</button>
             <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">إضافة المراحل</button>
           </form>
+
+          <div data-testid="voice-admin" className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+            <div className="text-sm font-black text-white">الشات الصوتي (سري)</div>
+            <input dir="ltr" value={voiceForm.username} onChange={e => setVoiceForm(f => ({ ...f, username: e.target.value }))} placeholder="اسم المستخدم لتفعيل الميزة" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => callVoiceAdmin('/api/admin/voice/grant', { username: voiceForm.username.trim(), enabled: true }, 'تم تفعيل الشات الصوتي للحساب')} className="py-2.5 rounded-xl bg-lime-400 text-slate-950 font-black text-sm cursor-pointer">تفعيل</button>
+              <button type="button" onClick={() => callVoiceAdmin('/api/admin/voice/grant', { username: voiceForm.username.trim(), enabled: false }, 'تم إيقاف الشات الصوتي للحساب')} className="py-2.5 rounded-xl bg-rose-500 text-white font-black text-sm cursor-pointer">إيقاف</button>
+            </div>
+            <div className="text-xs font-bold text-slate-400 pt-1">ربط شخصين ببعض (يقدرون يتكلمون صوت مع بعض فقط)</div>
+            <input dir="ltr" value={voiceForm.a} onChange={e => setVoiceForm(f => ({ ...f, a: e.target.value }))} placeholder="الحساب الأول" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <input dir="ltr" value={voiceForm.b} onChange={e => setVoiceForm(f => ({ ...f, b: e.target.value }))} placeholder="الحساب الثاني" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => callVoiceAdmin('/api/admin/voice/link', { a: voiceForm.a.trim(), b: voiceForm.b.trim(), link: true }, 'تم ربط الحسابين')} className="py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">ربط</button>
+              <button type="button" onClick={() => callVoiceAdmin('/api/admin/voice/link', { a: voiceForm.a.trim(), b: voiceForm.b.trim(), link: false }, 'تم فك الربط')} className="py-2.5 rounded-xl bg-slate-700 text-white font-black text-sm cursor-pointer">فك الربط</button>
+            </div>
+          </div>
 
           <form onSubmit={handleAddAnn} data-testid="announcement-form" className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
             <div className="text-sm font-black text-white">إعلان نمط لعب في الصفحة الرئيسية</div>

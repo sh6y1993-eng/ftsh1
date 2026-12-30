@@ -68,5 +68,7 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>يُستخدم المايك فقط في المكالمات الصوتية مع الأشخاص اللي تختارهم.</string>
 </dict>
 </plist>

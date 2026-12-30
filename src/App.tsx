@@ -34,6 +34,9 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { DailyChallengeScreen } from './screens/DailyChallengeScreen';
 import { AdminModerationScreen } from './screens/AdminModerationScreen';
 import { ResultsModal } from './screens/ResultsModal';
+import { VoiceChatScreen } from './screens/VoiceChatScreen';
+import { VoiceCallOverlay } from './components/VoiceCallOverlay';
+import { configureVoiceTransport, handleVoiceSignal, notifyVoiceChanged } from './services/voiceChat';
 import { sounds } from './utils/audio';
 import { initializeIOSNativePlatform, resolveWebSocketUrl, isNativeIOSApp } from './utils/iosNative';
 import {
@@ -524,6 +527,11 @@ export default function App() {
 
       ws.onopen = () => {
         reconnectAttempts = 0;
+        configureVoiceTransport(uname, m => {
+          if (ws.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify({ ...m, authToken: matchedToken }));
+          return true;
+        });
         ws.send(
           JSON.stringify({
             type: 'REGISTER_PRESENCE',
@@ -548,6 +556,10 @@ export default function App() {
           } else if (msg.type === 'FRIEND_REQUEST_ACCEPTED' && msg.payload?.by) {
             sounds.playMultiplayerWordScore(2, 0);
             publishFriendRequestEvent({ kind: 'ACCEPTED', by: msg.payload.by });
+          } else if (msg.type === 'VOICE_SIGNAL' && msg.payload?.from) {
+            void handleVoiceSignal(msg.payload.from, msg.payload.kind, msg.payload.data);
+          } else if (msg.type === 'VOICE_CHANGED') {
+            notifyVoiceChanged();
           } else if (msg.type === 'ERROR') {
             const code = String(msg.payload?.code || '');
             if (code === 'UNAUTHORIZED' || code === 'FORBIDDEN_USER_SPOOF') {
@@ -816,6 +828,7 @@ export default function App() {
     currentScreen === 'GAME_ONLINE' ||
     currentScreen === 'DAILY_CHALLENGE' ||
     currentScreen === 'LEADERBOARD' ||
+    currentScreen === 'VOICE_CHAT' ||
     currentScreen === 'ADMIN_MODERATION';
 
   return (
@@ -986,6 +999,10 @@ export default function App() {
           />
         )}
 
+        {currentScreen === 'VOICE_CHAT' && (
+          <VoiceChatScreen user={activeProfile} onNavigate={setCurrentScreen} />
+        )}
+
         {currentScreen === 'LEADERBOARD' && (
           <LeaderboardScreen
             user={activeProfile}
@@ -1040,6 +1057,7 @@ export default function App() {
         )}
         </ScreenErrorBoundary>
       </main>
+      <VoiceCallOverlay user={activeProfile} />
 
       {/* Global friend-request toast (visible on any screen; the red badge on Home keeps it until it is handled) */}
       {friendRequestToast && (

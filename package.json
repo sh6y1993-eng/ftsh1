@@ -24,7 +24,8 @@
     "ios:sync": "vite build && cap sync ios",
     "ios:open": "cap open ios",
     "test:mystery": "node tests/verify-mystery-mode.mjs",
-    "test:link": "tsx tests/verify-account-linking.mjs"
+    "test:link": "tsx tests/verify-account-linking.mjs",
+    "test:voice": "tsx tests/verify-voice-chat.mjs"
   },
   "dependencies": {
     "@apple/app-store-server-library": "3.1.0",
