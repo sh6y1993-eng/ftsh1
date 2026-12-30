@@ -12,6 +12,7 @@ import { getNameGlowClass } from '../engine/gameCategories';
 import { sounds } from '../utils/audio';
 import { EnergyPill } from '../components/EnergyPill';
 import { useFriendsBadge } from '../hooks/useFriendsBadge';
+import { useVoiceAccess } from '../hooks/useVoiceAccess';
 import { apiFetch as fetch, saveUserToLocalMap, syncProfileWithSupabase } from '../services/supabaseClient';
 
 interface HomeScreenProps {
@@ -32,6 +33,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onInviteFriendToNewPrivateRoom,
   onLogout
 }) => {
+  const voiceAccess = useVoiceAccess(user?.username);
   const [activeModal, setActiveModal] = useState<'STORE' | 'MISSIONS' | 'NOTIFICATIONS' | 'STREAK' | 'FRIENDS' | null>(null);
   const friendsBadge = useFriendsBadge(user?.username);
 
@@ -545,6 +547,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
             <span className="px-3 py-1 rounded-full bg-[#071925] text-teal-200 text-xs font-black shrink-0">جديد ✨</span>
           </button>
+          {voiceAccess.enabled && (
+            <button
+              type="button"
+              data-testid="home-voice-chat"
+              onClick={() => { sounds.playTap(); onNavigate('VOICE_CHAT'); }}
+              className="w-full flex items-center justify-between gap-3 rounded-2xl border border-lime-400/60 bg-[#0b2a3a] px-4 py-3 cursor-pointer"
+            >
+              <span className="text-white font-black text-base">🎙️ الشات الصوتي</span>
+              <span className="px-3 py-1 rounded-full bg-lime-400 text-slate-950 text-xs font-black">اتصال</span>
+            </button>
+          )}
 
           <AnnouncementBanner onOpen={() => { sounds.playTap(); onNavigate('ONLINE_LOBBY'); }} />
 

@@ -637,6 +637,7 @@ export interface PlayerReport {
 }
 
 export type ScreenState = 
+  | 'VOICE_CHAT'
   | 'SPLASH'
   | 'AUTH'
   | 'PROFILES'
