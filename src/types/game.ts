@@ -387,6 +387,8 @@ export interface PlayerProfile {
   seasonXp?: number;
   /** Premium currency 💎 (bought with real money, spent on extra time and helpers) */
   gems?: number;
+  /** «طلّع الكلمة»: completed stages count (server-owned) */
+  wordRevealStage?: number;
   /** Energy bar (server-resolved view): +1 per regenMs, a game costs `cost` */
   energy?: { value: number; max: number; nextInMs: number; regenMs: number; cost: number };
   /** Exclusive features bought with gems */
@@ -645,6 +647,7 @@ export type ScreenState =
   | 'GAME_SOLO'
   | 'GAME_LOCAL'
   | 'DAILY_CHALLENGE'
+  | 'WORD_REVEAL'
   | 'ONLINE_LOBBY'
   | 'ONLINE_JOIN'
   | 'ONLINE_ROOM'

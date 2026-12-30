@@ -20,6 +20,7 @@ import { AuthScreen } from './screens/AuthScreen';
 import { processUnfinishedIapTransactions, startIapTransactionListener } from './services/iapService';
 import { HomeScreen } from './screens/HomeScreen';
 import { GameModeScreen } from './screens/GameModeScreen';
+import { WordRevealScreen } from './screens/WordRevealScreen';
 import { CategoryScreen } from './screens/CategoryScreen';
 import { LevelSelectScreen } from './screens/LevelSelectScreen';
 import { SoloGameScreen } from './screens/SoloGameScreen';
@@ -815,6 +816,7 @@ export default function App() {
     currentScreen === 'ONLINE_JOIN' ||
     currentScreen === 'GAME_ONLINE' ||
     currentScreen === 'DAILY_CHALLENGE' ||
+    currentScreen === 'WORD_REVEAL' ||
     currentScreen === 'LEADERBOARD' ||
     currentScreen === 'ADMIN_MODERATION';
 
@@ -991,6 +993,14 @@ export default function App() {
             user={activeProfile}
             onNavigate={setCurrentScreen}
             onBack={() => setCurrentScreen('HOME')}
+          />
+        )}
+
+        {currentScreen === 'WORD_REVEAL' && activeProfile && (
+          <WordRevealScreen
+            user={activeProfile}
+            onUpdateUser={handleSelectActiveProfile}
+            onNavigate={setCurrentScreen}
           />
         )}
 

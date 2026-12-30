@@ -212,6 +212,8 @@ interface UserRecord {
   seasonXp?: number;
   /** Energy bar: max 50, +1 / 2 min, 2 per game */
   energy?: EnergyState;
+  /** «طلّع الكلمة»: number of completed stages (the next playable stage is this + 1) */
+  wordRevealStage?: number;
   /** Premium currency 💎 (bought with real money via IAP, spent on extra time / helpers) */
   gems?: number;
   /** Exclusive features bought with gems (see GEM_FEATURES) */
@@ -606,6 +608,7 @@ function ensureUserFields(user: UserRecord): UserRecord {
   if (typeof user.speedTrialUsed !== 'boolean') user.speedTrialUsed = false;
   if (typeof user.isVip !== 'boolean') user.isVip = false;
   if (typeof user.seasonXp !== 'number') user.seasonXp = user.xp || 0;
+  if (typeof user.wordRevealStage !== 'number' || !Number.isFinite(user.wordRevealStage) || user.wordRevealStage < 0) user.wordRevealStage = Math.max(0, Math.floor(Number(user.wordRevealStage) || 0));
   if (!user.energy || !Number.isFinite(Number(user.energy.value)) || !Number.isFinite(Number(user.energy.at))) user.energy = { value: ENERGY_MAX, at: Date.now() };
   if (typeof user.gems !== 'number' || !Number.isFinite(user.gems) || user.gems < 0) user.gems = Math.max(0, Number(user.gems) || 0);
   if (!Array.isArray(user.claimedSeasonTiers)) user.claimedSeasonTiers = [];
@@ -5528,6 +5531,70 @@ function advanceStageRoundIfNeeded(session: ActiveStageSession): Record<string, 
     }
   };
 }
+
+
+// ───────────────────────── «طلّع الكلمة» (word reveal) mode ─────────────────────────
+// Stage content lives in the app (src/data/wordRevealStages.ts); the server owns progress, energy and rewards.
+const WORD_REVEAL_MAX_STAGE = 5000;
+const WORD_REVEAL_STAGE_XP = 30;
+
+app.post('/api/word-reveal/start', (req, res) => {
+  const { username, stage } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = verified.user;
+  const stageNum = Number(stage);
+  if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > WORD_REVEAL_MAX_STAGE) {
+    return res.status(400).json({ success: false, error: 'رقم المرحلة غير صالح' });
+  }
+  const done = user.wordRevealStage || 0;
+  if (stageNum > done + 1) {
+    return res.status(403).json({ success: false, error: `المرحلة ${stageNum} مغلقة؛ أكمل المرحلة ${stageNum - 1} أولاً`, user: sanitizeUserForClient(user) });
+  }
+  const energyCheck = checkEnergy(user);
+  if (!energyCheck.ok) {
+    return res.status(403).json({ success: false, code: 'INSUFFICIENT_ENERGY', error: energyCheck.message, waitMs: energyCheck.waitMs, user: sanitizeUserForClient(user) });
+  }
+  spendGameEnergy(user);
+  try { saveDatabase(db); } catch { /* best effort */ }
+  res.json({ success: true, user: sanitizeUserForClient(user) });
+});
+
+app.post('/api/word-reveal/complete', (req, res) => {
+  const { username, stage } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = verified.user;
+  const stageNum = Number(stage);
+  if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > WORD_REVEAL_MAX_STAGE) {
+    return res.status(400).json({ success: false, error: 'رقم المرحلة غير صالح' });
+  }
+  const done = user.wordRevealStage || 0;
+  // progress only moves forward one stage at a time, and the reward is paid once per stage
+  if (stageNum !== done + 1) {
+    return res.json({ success: true, rewarded: false, user: sanitizeUserForClient(user) });
+  }
+  user.wordRevealStage = stageNum;
+  user.xp = (user.xp || 0) + WORD_REVEAL_STAGE_XP;
+  user.seasonXp = (user.seasonXp || 0) + WORD_REVEAL_STAGE_XP;
+  user.level = Math.floor(user.xp / 300) + 1;
+  saveDatabase(db);
+  res.json({ success: true, rewarded: true, rewardXP: WORD_REVEAL_STAGE_XP, user: sanitizeUserForClient(user) });
+});
+
+/** The lamp: one helper hint (from the player's existing hint balance) */
+app.post('/api/word-reveal/hint', (req, res) => {
+  const { username } = req.body || {};
+  const verified = requireVerifiedRequestUser(req, res, username);
+  if (!verified) return;
+  const user = verified.user;
+  if ((user.hintsRemaining || 0) < 1) {
+    return res.status(402).json({ success: false, code: 'NO_HINTS', error: 'ما عندك تلميحات، تقدر تشتريها من المتجر', user: sanitizeUserForClient(user) });
+  }
+  user.hintsRemaining = Math.max(0, (user.hintsRemaining || 0) - 1);
+  saveDatabase(db);
+  res.json({ success: true, user: sanitizeUserForClient(user) });
+});
 
 app.post('/api/stage/verify-word', (req, res) => {
   const { username, sessionId, word, cells } = req.body || {};
