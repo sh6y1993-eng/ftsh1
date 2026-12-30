@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Lightbulb, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { PlayerProfile, ScreenState } from '../types/game';
 import {
   ROW_PITCH,
@@ -22,23 +22,52 @@ import { WORD_REVEAL_TOTAL_STAGES, getWordRevealStage } from '../data/wordReveal
 import { sounds } from '../utils/audio';
 import { apiFetch as fetch } from '../services/supabaseClient';
 
-/**
- * Colours of the mode in ONE place (keeps فتّشها's navy identity; swap here to restyle the whole mode).
- */
-const THEME = {
-  page: 'radial-gradient(circle at 50% 18%, #0b2d48 0%, #051626 55%, #020b14 100%)',
-  cluePanel: '#0d3a5c',
-  clueText: '#ffffff',
-  clueTextDone: '#9fc3dc',
-  capsuleBg: '#f2f2f2',
-  capsuleText: '#2f6b4f',
-  letter: '#e8d9b5', // free letter
-  letterSolved: '#4ade80', // solved letter (resting at home)
-  letterStrip: '#8b6f6f', // free letter sitting on the white strip
-  letterSolvedStrip: '#166534', // solved letter on the white strip (dark green)
-  letterHint: '#fbbf24',
-  strip: '#f2f2f2'
+/** Artwork of the mode (public/assets/word-reveal, cut from the supplied design sheet) */
+const ART = {
+  bg: '/assets/word-reveal/bg.webp',
+  board: '/assets/word-reveal/board.webp',
+  back: '/assets/word-reveal/back.webp',
+  settings: '/assets/word-reveal/settings.webp',
+  hint: '/assets/word-reveal/hint.webp'
 };
+
+/** Colours of the mode in ONE place */
+const THEME = {
+  base: '#02223e', // water colour that continues the artwork on tall screens
+  ink: '#0b1f3a', // text on the parchment board
+  lime: '#a3e635',
+  limeDark: '#4d7c0f',
+  tileText: '#ffffff',
+  tileTextOnLime: '#0b2236',
+  cyan: '#22d3ee'
+};
+
+/** blue glass tile / lime tile / used (solved) tile, drawn in CSS like the design sheet */
+const TILE_STYLE = {
+  free: {
+    background: 'linear-gradient(180deg, #0f4a7d 0%, #0a3159 55%, #072543 100%)',
+    border: '2.5px solid #29b6f6',
+    boxShadow: '0 0 12px rgba(41,182,246,0.45), inset 0 2px 0 rgba(255,255,255,0.28), inset 0 -4px 6px rgba(0,0,0,0.35)'
+  },
+  strip: {
+    background: 'linear-gradient(180deg, #d4fb6a 0%, #a3e635 50%, #7cc417 100%)',
+    border: '2.5px solid #ecfccb',
+    boxShadow: '0 3px 0 #4d7c0f, 0 0 14px rgba(163,230,53,0.55), inset 0 2px 0 rgba(255,255,255,0.6)'
+  },
+  used: {
+    background: 'linear-gradient(180deg, #14532d 0%, #0f3d22 60%, #0a2c18 100%)',
+    border: '2.5px solid #4ade80',
+    boxShadow: '0 0 10px rgba(74,222,128,0.4), inset 0 2px 0 rgba(255,255,255,0.2)'
+  },
+  usedStrip: {
+    background: 'linear-gradient(180deg, #86efac 0%, #4ade80 55%, #22c55e 100%)',
+    border: '2.5px solid #dcfce7',
+    boxShadow: '0 3px 0 #166534, 0 0 14px rgba(74,222,128,0.6), inset 0 2px 0 rgba(255,255,255,0.6)'
+  }
+} as const;
+
+/** rows of the parchment board (centre of each row, % of the board height) */
+const BOARD_ROWS_Y = [34.0, 50.4, 66.7, 83.0];
 
 const SNAP_MS = 320;
 
@@ -253,109 +282,240 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
   const hints = user?.hintsRemaining ?? 0;
 
   // ───────────────────────── render ─────────────────────────
+  const colCount = columns.length || 3;
+  const colWidth = Math.min(14, 86 / colCount);
+  const stripWidth = Math.min(94, colCount * colWidth + 22);
+
   return (
     <div
       data-testid="word-reveal-screen"
       className="safe-screen min-h-dvh w-full relative overflow-hidden flex flex-col select-none"
-      style={{ background: THEME.page }}
+      style={{ background: THEME.base }}
       dir="rtl"
     >
-      {/* top bar: back • stage number • lamp */}
-      <div className="flex items-center justify-between px-5 pt-3 pb-2">
+      {/* artwork: sky + city is anchored to the top, water + coffee set to the bottom, the water colour fills the gap on tall screens */}
+      <div
+        aria-hidden
+        className="absolute top-0 inset-x-0 pointer-events-none"
+        style={{
+          aspectRatio: '1080 / 760',
+          backgroundImage: `url(${ART.bg})`,
+          backgroundRepeat: 'no-repeat',
+          backgroundSize: '100% auto',
+          backgroundPosition: 'top center',
+          WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 78%, transparent 100%)',
+          maskImage: 'linear-gradient(to bottom, #000 0%, #000 78%, transparent 100%)'
+        }}
+      />
+      <div
+        aria-hidden
+        className="absolute bottom-0 inset-x-0 pointer-events-none"
+        style={{
+          aspectRatio: '1080 / 640',
+          backgroundImage: `url(${ART.bg})`,
+          backgroundRepeat: 'no-repeat',
+          backgroundSize: '100% auto',
+          backgroundPosition: 'bottom center',
+          WebkitMaskImage: 'linear-gradient(to top, #000 0%, #000 75%, transparent 100%)',
+          maskImage: 'linear-gradient(to top, #000 0%, #000 75%, transparent 100%)'
+        }}
+      />
+
+      {/* top bar: back • lamp • stage • settings */}
+      <div dir="ltr" className="relative z-10 flex items-center justify-between px-3 pt-2 pb-1">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="رجوع"
+            data-testid="word-reveal-back"
+            onClick={() => {
+              sounds.playTap();
+              onNavigate('HOME');
+            }}
+            className="cursor-pointer active:scale-95 transition-transform"
+            style={{ width: 'clamp(44px, 12vw, 58px)' }}
+          >
+            <img src={ART.back} alt="" draggable={false} className="w-full h-auto" />
+          </button>
+          <button
+            type="button"
+            aria-label="مساعدة"
+            data-testid="word-reveal-lamp"
+            onClick={onLamp}
+            className="relative cursor-pointer active:scale-95 transition-transform"
+            style={{ width: 'clamp(38px, 10.5vw, 50px)' }}
+          >
+            <img src={ART.hint} alt="" draggable={false} className="w-full h-auto" />
+            <span
+              data-testid="word-reveal-hint-count"
+              className="absolute font-black leading-none text-[#0b1f3a]"
+              style={{ left: '27.9%', top: '68.3%', transform: 'translate(-50%, -50%)', fontSize: 'clamp(11px, 3.2vw, 15px)' }}
+            >
+              {hints}
+            </span>
+          </button>
+        </div>
+
+        <div
+          data-testid="word-reveal-stage"
+          className="px-6 py-1.5 rounded-full flex items-center gap-2 font-black"
+          style={{
+            background: 'linear-gradient(180deg, #0f4a7d 0%, #072543 100%)',
+            border: '3px solid #29b6f6',
+            boxShadow: '0 0 14px rgba(41,182,246,0.5), inset 0 2px 0 rgba(255,255,255,0.25)',
+            fontSize: 'clamp(1.05rem, 4.8vw, 1.5rem)'
+          }}
+        >
+          <span className="text-white">المرحلة</span>
+          <span style={{ color: THEME.lime }}>{stageNumber}</span>
+        </div>
+
         <button
           type="button"
-          aria-label="رجوع"
-          data-testid="word-reveal-back"
+          aria-label="الإعدادات"
+          data-testid="word-reveal-settings"
           onClick={() => {
             sounds.playTap();
-            onNavigate('HOME');
+            onNavigate('SETTINGS');
           }}
-          className="w-11 h-11 flex items-center justify-center text-white/90 cursor-pointer active:scale-95"
+          className="cursor-pointer active:scale-95 transition-transform"
+          style={{ width: 'clamp(44px, 12vw, 58px)' }}
         >
-          <ArrowRight className="w-8 h-8 stroke-[3]" />
-        </button>
-        <div data-testid="word-reveal-stage" className="text-3xl font-black text-white/90 tracking-widest">
-          - {stageNumber} -
-        </div>
-        <button
-          type="button"
-          aria-label="مساعدة"
-          data-testid="word-reveal-lamp"
-          onClick={onLamp}
-          className="relative w-11 h-11 flex items-center justify-center cursor-pointer active:scale-95"
-          style={{ color: '#f3d9a4' }}
-        >
-          <Lightbulb className="w-9 h-9" fill="currentColor" />
-          <span className="absolute -bottom-0.5 -left-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center">
-            {hints}
-          </span>
+          <img src={ART.settings} alt="" draggable={false} className="w-full h-auto" />
         </button>
       </div>
 
       {stage && (
         <>
-          {/* clues: vertical list, checkbox beside each clue, solved answer in a white capsule */}
-          <div data-testid="word-reveal-clues" className="w-full py-3 px-5 space-y-3" style={{ background: THEME.cluePanel }}>
-            {stage.clues.map((c, i) => {
-              const letters = splitAnswer(c.answer);
-              const isSolved = Boolean(solved[i]);
-              const shownCols = hinted[i] || [];
-              return (
-                <div key={i} className="flex items-center justify-between gap-3 min-h-[2.75rem]" data-testid={`clue-${i}`}>
-                  <div className="flex items-center gap-3 min-w-0">
+          {/* clues: parchment board with a check box beside every clue */}
+          <div className="relative z-10 flex justify-center px-3 mt-5">
+            <div
+              data-testid="word-reveal-clues"
+              className="relative w-full"
+              style={{
+                maxWidth: 'min(94vw, 560px)',
+                aspectRatio: '1374 / 918',
+                backgroundImage: `url(${ART.board})`,
+                backgroundSize: '100% 100%'
+              }}
+            >
+              {stage.clues.map((c, i) => {
+                const letters = splitAnswer(c.answer);
+                const isSolved = Boolean(solved[i]);
+                const shownCols = hinted[i] || [];
+                return (
+                  <div
+                    key={i}
+                    data-testid={`clue-${i}`}
+                    className="absolute flex items-center"
+                    style={{ top: `${BOARD_ROWS_Y[i] ?? 75}%`, transform: 'translateY(-50%)', right: '23%', left: '8%', justifyContent: 'space-between' }}
+                  >
                     <span
-                      className="w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0"
-                      style={{ borderColor: isSolved ? THEME.clueTextDone : '#fff' }}
-                    >
-                      {isSolved && <Check className="w-5 h-5" style={{ color: THEME.clueTextDone }} strokeWidth={4} />}
-                    </span>
-                    <span
-                      className="text-lg sm:text-xl font-extrabold truncate"
-                      style={{ color: isSolved ? THEME.clueTextDone : THEME.clueText }}
+                      className="font-black truncate"
+                      style={{ color: THEME.ink, opacity: isSolved ? 0.55 : 1, fontSize: 'clamp(14px, 4.6vw, 25px)', textDecoration: isSolved ? 'line-through' : 'none' }}
                     >
                       {c.clue}
                     </span>
+                    {isSolved ? (
+                      <span
+                        data-testid={`answer-${i}`}
+                        className="px-4 rounded-full font-black shrink-0 mr-2"
+                        style={{
+                          background: 'linear-gradient(180deg, #d4fb6a 0%, #8ed11c 100%)',
+                          color: THEME.tileTextOnLime,
+                          border: '2px solid #ecfccb',
+                          fontSize: 'clamp(14px, 4.3vw, 22px)'
+                        }}
+                      >
+                        {c.answer}
+                      </span>
+                    ) : shownCols.length > 0 ? (
+                      <span
+                        className="px-3 rounded-full font-black tracking-widest border border-dashed shrink-0 mr-2"
+                        style={{ color: '#92400e', borderColor: '#92400e', fontSize: 'clamp(12px, 3.8vw, 18px)' }}
+                      >
+                        {letters.map((l, k) => (shownCols.includes(k) ? l : '•')).join(' ')}
+                      </span>
+                    ) : null}
                   </div>
-                  {isSolved ? (
-                    <span
-                      data-testid={`answer-${i}`}
-                      className="px-5 py-1.5 rounded-full text-lg font-black"
-                      style={{ background: THEME.capsuleBg, color: THEME.capsuleText }}
-                    >
-                      {c.answer}
-                    </span>
-                  ) : shownCols.length > 0 ? (
-                    <span
-                      className="px-4 py-1 rounded-full text-base font-black tracking-widest border border-dashed"
-                      style={{ color: THEME.letterHint, borderColor: THEME.letterHint }}
-                    >
-                      {letters.map((l, k) => (shownCols.includes(k) ? l : '•')).join(' ')}
-                    </span>
-                  ) : null}
-                </div>
-              );
-            })}
+                );
+              })}
+              {/* check boxes */}
+              {stage.clues.map((_, i) => (
+                <span
+                  key={`cb${i}`}
+                  className="absolute flex items-center justify-center rounded-lg"
+                  style={{
+                    top: `${BOARD_ROWS_Y[i] ?? 75}%`,
+                    right: '12.4%',
+                    width: '8.7%',
+                    aspectRatio: '1 / 1',
+                    transform: 'translateY(-50%)',
+                    border: `3px solid ${THEME.ink}`,
+                    background: solved[i] ? THEME.ink : 'transparent'
+                  }}
+                >
+                  {solved[i] && <Check className="w-4/5 h-4/5 text-white" strokeWidth={4} />}
+                </span>
+              ))}
+            </div>
           </div>
 
-          {/* stage 1 tutorial hint, like the reference */}
+          {/* stage 1 tutorial hint */}
           {stageNumber === 1 && playing && !solved.some(Boolean) && (
-            <div className="w-full py-2.5 text-center font-black text-white/90 bg-white/10 text-lg" data-testid="word-reveal-tutorial">
+            <div
+              className="relative z-10 mx-auto mt-2 px-5 py-1.5 rounded-full text-center font-black text-lg"
+              data-testid="word-reveal-tutorial"
+              style={{ background: 'rgba(2,32,62,0.85)', border: '2px solid #29b6f6', color: '#fde68a' }}
+            >
               إكتب كلمة «{stage.clues[0].answer}»
             </div>
           )}
 
           {/* letters area: columns side by side, each one scrolls up/down under the finger */}
-          <div ref={areaRef} data-testid="word-reveal-area" className="relative flex-1 w-full min-h-[22rem] overflow-hidden">
+          <div ref={areaRef} data-testid="word-reveal-area" className="relative z-10 flex-1 w-full min-h-[22rem] overflow-hidden mt-1">
+            {/* soft round plate behind the letters */}
             <div
-              data-testid="word-reveal-strip"
-              className="absolute inset-x-0"
+              aria-hidden
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none"
               style={{
-                top: `${STRIP_Y - STRIP_HALF_HEIGHT}%`,
-                height: `${STRIP_HALF_HEIGHT * 2}%`,
-                background: THEME.strip,
-                boxShadow: '0 2px 10px rgba(0,0,0,0.25)'
+                width: 'min(92%, 520px)',
+                aspectRatio: '1 / 1',
+                background: 'radial-gradient(circle, rgba(3,36,66,0.78) 0%, rgba(3,30,58,0.6) 70%, rgba(3,30,58,0.0) 72%)',
+                border: '2px solid rgba(34,211,238,0.28)',
+                boxShadow: '0 0 30px rgba(34,211,238,0.15)'
               }}
             />
+            {/* glowing capsule = the strip */}
+            <div
+              data-testid="word-reveal-strip"
+              className="absolute left-1/2 -translate-x-1/2 rounded-full"
+              style={{
+                top: `${STRIP_Y - STRIP_HALF_HEIGHT - 0.6}%`,
+                height: `${STRIP_HALF_HEIGHT * 2 + 1.2}%`,
+                width: `${stripWidth}%`,
+                background: 'linear-gradient(180deg, rgba(4,42,76,0.95), rgba(2,26,48,0.95))',
+                border: '3px solid #67e8f9',
+                boxShadow: '0 0 18px rgba(34,211,238,0.8), 0 0 40px rgba(34,211,238,0.35), inset 0 0 14px rgba(34,211,238,0.4)'
+              }}
+            />
+            {/* little spark marks at both ends of the capsule */}
+            {[-1, 1].map(side => (
+              <div
+                key={side}
+                aria-hidden
+                className="absolute pointer-events-none"
+                style={{ top: `${STRIP_Y}%`, left: `${50 + side * (stripWidth / 2 + 2.5)}%`, transform: 'translate(-50%, -50%)' }}
+              >
+                {[-26, 0, 26].map(deg => (
+                  <span
+                    key={deg}
+                    className="absolute block rounded-full"
+                    style={{ width: 16, height: 4, background: THEME.lime, boxShadow: `0 0 8px ${THEME.lime}`, transform: `translate(-50%, -50%) rotate(${side * deg}deg) translateX(${side * 10}px)` }}
+                  />
+                ))}
+              </div>
+            ))}
             {columns.map((col, c) => {
               const idx = indexes[c] ?? 0;
               const drag = dragRows[c] ?? 0;
@@ -371,8 +531,8 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
                   onPointerCancel={e => finishDrag(c, e, true)}
                   className="absolute top-0 bottom-0 cursor-grab"
                   style={{
-                    left: `${columnX(c, columns.length)}%`,
-                    width: `${Math.min(14, 86 / columns.length)}%`,
+                    left: `${columnX(c, colCount)}%`,
+                    width: `${colWidth}%`,
                     transform: 'translateX(-50%)',
                     touchAction: 'none',
                     zIndex: 2
@@ -382,9 +542,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
                     const y = letterY(i, idx, drag);
                     const atStrip = Math.abs(y - STRIP_Y) < ROW_PITCH / 2;
                     const isSolvedCell = isCellSolved(stage, solved, c, letter);
-                    const color = isSolvedCell
-                      ? atStrip ? THEME.letterSolvedStrip : THEME.letterSolved
-                      : atStrip ? THEME.letterStrip : THEME.letter;
+                    const look = isSolvedCell ? (atStrip ? TILE_STYLE.usedStrip : TILE_STYLE.used) : atStrip ? TILE_STYLE.strip : TILE_STYLE.free;
                     return (
                       <div
                         key={`${c}_${i}`}
@@ -394,17 +552,20 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
                         data-column={c}
                         data-in-strip={i === idx ? '1' : '0'}
                         data-solved={isSolvedCell ? '1' : '0'}
-                        className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 flex items-center justify-center font-black"
+                        className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center font-black rounded-2xl"
                         style={{
                           top: `${y}%`,
-                          color,
-                          fontSize: 'clamp(2.1rem, 9vw, 2.9rem)',
+                          width: '94%',
+                          height: `${ROW_PITCH - 1.8}%`,
+                          color: atStrip && !isSolvedCell ? THEME.tileTextOnLime : atStrip ? '#052e16' : THEME.tileText,
+                          fontSize: 'clamp(1.7rem, 8vw, 2.5rem)',
                           lineHeight: 1,
                           opacity: y < -6 || y > 106 ? 0 : 1,
                           transition: dragging
-                            ? 'color 0.25s ease'
-                            : `top ${SNAP_MS}ms cubic-bezier(0.22, 0.85, 0.3, 1), color 0.3s ease, opacity 0.2s ease`,
-                          textShadow: atStrip ? 'none' : '0 2px 6px rgba(0,0,0,0.45)',
+                            ? 'background 0.25s ease, color 0.25s ease'
+                            : `top ${SNAP_MS}ms cubic-bezier(0.22, 0.85, 0.3, 1), background 0.3s ease, color 0.3s ease, opacity 0.2s ease`,
+                          zIndex: atStrip ? 3 : 2,
+                          ...look,
                           animation: pulseCol === c && i === idx ? 'wr-pulse 0.6s ease-in-out 2' : undefined
                         }}
                       >
@@ -419,7 +580,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
         </>
       )}
 
-      {message && phase === 'playing' && (
+      {message && playing && (
         <div className="absolute bottom-6 inset-x-0 flex justify-center z-30 px-6">
           <div className="px-4 py-2 rounded-full bg-black/70 text-white text-sm font-bold">{message}</div>
         </div>
@@ -489,7 +650,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
       )}
 
       <style>{`
-        @keyframes wr-pulse { 0%,100%{transform:translate(-50%,-50%) scale(1)} 50%{transform:translate(-50%,-50%) scale(1.3)} }
+        @keyframes wr-pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.22)} }
       `}</style>
     </div>
   );
