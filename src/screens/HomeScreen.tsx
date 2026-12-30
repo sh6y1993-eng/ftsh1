@@ -524,6 +524,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </span>
           </button>
 
+          {/* New mode: «طلّع الكلمة» – clues on top, scattered letters fly up into the white strip */}
+          <button
+            type="button"
+            data-testid="home-word-reveal"
+            onClick={() => {
+              sounds.playTap();
+              onNavigate('WORD_REVEAL');
+            }}
+            className="w-full py-3.5 px-5 rounded-[22px] bg-gradient-to-r from-[#0f766e] via-[#14b8a6] to-[#0d9488] hover:brightness-105 active:scale-[0.98] transition-all border-2 border-[#5eead4] shadow-[0_8px_22px_rgba(20,184,166,0.35)] flex items-center justify-between cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#071925] text-teal-200 flex items-center justify-center font-black text-lg shadow">
+                أ
+              </div>
+              <div className="text-right">
+                <div className="text-sm sm:text-base font-black text-[#051924]">طلّع الكلمة 🔤</div>
+                <div className="text-[11px] font-extrabold text-[#071925]/85">تلميحات وحروف مبعثرة… طلّع الكلمة المخفية!</div>
+              </div>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-[#071925] text-teal-200 text-xs font-black shrink-0">جديد ✨</span>
+          </button>
+
           <AnnouncementBanner onOpen={() => { sounds.playTap(); onNavigate('ONLINE_LOBBY'); }} />
 
           {/* 2-Column Row: لعب محلي (Right) & اللعب أونلاين (Left) */}
