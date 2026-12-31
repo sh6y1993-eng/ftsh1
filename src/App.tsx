@@ -1057,7 +1057,7 @@ export default function App() {
         )}
         </ScreenErrorBoundary>
       </main>
-      <VoiceCallOverlay user={activeProfile} />
+      <VoiceCallOverlay user={activeProfile} currentScreen={currentScreen} />
 
       {/* Global friend-request toast (visible on any screen; the red badge on Home keeps it until it is handled) */}
       {friendRequestToast && (

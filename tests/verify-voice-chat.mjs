@@ -59,6 +59,8 @@ const admin = read('src/screens/AdminModerationScreen.tsx');
 check('home button only renders when the server says the feature is on', /voiceAccess\.enabled && \(\s*<button[\s\S]{0,200}home-voice-chat/.test(home));
 check('voice screen redirects accounts without the feature', /VoiceChatScreen/.test(app) && /!enabled/.test(read('src/screens/VoiceChatScreen.tsx')));
 check('call overlay renders nothing without the feature', /if \(!enabled\) return null/.test(read('src/components/VoiceCallOverlay.tsx')));
+check('quick mic button works in every mode but only lists the linked people (and nothing for others)', /voice-quick-button/.test(read('src/components/VoiceCallOverlay.tsx')) && /peers\.length === 0/.test(read('src/components/VoiceCallOverlay.tsx')) && /currentScreen=\{currentScreen\}/.test(app));
+check('the call lives outside any screen, so it keeps running while a game starts', /<VoiceCallOverlay/.test(app) && !/VoiceCallOverlay/.test(read('src/screens/HomeScreen.tsx')));
 check('microphone is requested only when a call starts / is accepted', !/getUserMedia/.test(read('src/App.tsx')) && /async function buildConnection[\s\S]{0,120}getMic\(\)/.test(svc));
 check('app forwards VOICE_SIGNAL from the presence socket', /VOICE_SIGNAL[\s\S]{0,120}handleVoiceSignal/.test(app));
 check('admin panel can enable, disable, link and unlink', /voice\/grant/.test(admin) && /voice\/link/.test(admin) && /link: false/.test(admin));
