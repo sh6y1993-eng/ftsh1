@@ -5001,6 +5001,27 @@ app.get('/api/admin/accounts/reviews', (req, res) => {
   res.json({ success: true, accounts });
 });
 
+// Owner-only support tool: set a new password for a normal (non-guest) account. Needs the admin session.
+app.post('/api/admin/accounts/reset-password', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const username = normalizeUsername(String(req.body?.username || ''));
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  const user = username ? db.users[username] : undefined;
+  if (!user) return res.status(404).json({ success: false, error: 'الحساب غير موجود' });
+  if (username.startsWith('guest_')) {
+    return res.status(400).json({ success: false, error: 'حساب الضيف ما له كلمة سر' });
+  }
+  if (newPassword.trim().length < 6 || newPassword.length > 100) {
+    return res.status(400).json({ success: false, error: 'كلمة السر لازم تكون 6 أحرف على الأقل' });
+  }
+  ensureUserFields(user);
+  user.passwordHash = hashPasswordScrypt(newPassword);
+  // the password itself is never logged; the audit entry only records that it was reset
+  appendAdminAudit('ADMIN_RESET_PASSWORD', user, '');
+  saveDatabase(db);
+  res.json({ success: true, username: user.username });
+});
+
 // Support path for an imported account with an untrusted password and no Apple link: after ownership was
 // proven OUTSIDE the app (support compares independent evidence), issue a single-use code that expires.
 app.post('/api/admin/accounts/recovery-code', (req, res) => {

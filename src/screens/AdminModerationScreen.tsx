@@ -111,6 +111,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
       setActionMsg('حدث خطأ أثناء الاتصال بالخادم');
     }
   };
+  const [resetForm, setResetForm] = useState({ username: '', password: '' });
   const [voiceForm, setVoiceForm] = useState({ username: '', a: '', b: '' });
   const callVoiceAdmin = async (path: string, body: Record<string, unknown>, okText: string) => {
     if (!adminToken) return;
@@ -390,6 +391,22 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({ on
             <button type="button" onClick={handleLookup} data-testid="lookup-account" className="w-full py-2.5 rounded-xl bg-slate-700 text-white font-black text-sm cursor-pointer">بحث عن الحساب وتعبئة المعرّف</button>
             <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm cursor-pointer">إضافة المراحل</button>
           </form>
+
+          <div data-testid="admin-reset-password" className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+            <div className="text-sm font-black text-white">إعادة تعيين كلمة مرور حساب</div>
+            <input dir="ltr" value={resetForm.username} onChange={e => setResetForm(f => ({ ...f, username: e.target.value }))} placeholder="اسم المستخدم" autoCapitalize="none" autoCorrect="off" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <input dir="ltr" value={resetForm.password} onChange={e => setResetForm(f => ({ ...f, password: e.target.value }))} placeholder="كلمة السر الجديدة (6 أحرف أو أكثر)" autoCapitalize="none" autoCorrect="off" autoComplete="off" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm" />
+            <button
+              type="button"
+              onClick={async () => {
+                await callVoiceAdmin('/api/admin/accounts/reset-password', { username: resetForm.username.trim(), newPassword: resetForm.password }, 'تم تغيير كلمة السر، ادخل بها الحين');
+                setResetForm(f => ({ ...f, password: '' }));
+              }}
+              className="w-full py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-sm cursor-pointer"
+            >
+              تغيير كلمة السر
+            </button>
+          </div>
 
           <div data-testid="voice-admin" className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
             <div className="text-sm font-black text-white">الشات الصوتي (سري)</div>

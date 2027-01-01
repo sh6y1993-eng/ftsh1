@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+let pass = 0, fail = 0;
+const check = (n, ok) => { if (ok) { pass++; console.log(`✅ PASS [AdminReset] ${n}`); } else { fail++; console.log(`❌ FAIL [AdminReset] ${n}`); } };
+const read = p => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
+const srv = read('server.ts');
+const i = srv.indexOf("app.post('/api/admin/accounts/reset-password'");
+const block = srv.slice(i, i + 1400);
+check('route exists and needs the admin session first', i > 0 && /requireAdminSessionOrReply\(req, res\)\) return;/.test(block.slice(0, 200)));
+check('guests are refused', /startsWith\('guest_'\)/.test(block));
+check('password length is validated (6..100)', /trim\(\)\.length < 6/.test(block) && /length > 100/.test(block));
+check('stored as a scrypt hash, never plain', /hashPasswordScrypt\(newPassword\)/.test(block));
+check('audit entry written without the password', /appendAdminAudit\('ADMIN_RESET_PASSWORD', user, ''\)/.test(block) && !/console\.log[^\n]*newPassword/.test(block));
+const admin = read('src/screens/AdminModerationScreen.tsx');
+check('admin panel has the reset form (sends the admin token header)', /accounts\/reset-password/.test(admin) && /x-admin-token/.test(admin));
+console.log(`\n=== ADMIN RESET SUMMARY: ${pass}/${pass + fail} PASSED ===`);
+process.exit(fail ? 1 : 0);

@@ -26,7 +26,8 @@
     "test:mystery": "node tests/verify-mystery-mode.mjs",
     "test:link": "tsx tests/verify-account-linking.mjs",
     "test:wordreveal": "tsx tests/verify-word-reveal.mjs",
-    "test:voice": "tsx tests/verify-voice-chat.mjs"
+    "test:voice": "tsx tests/verify-voice-chat.mjs",
+    "test:adminreset": "node tests/verify-admin-password-reset.mjs"
   },
   "dependencies": {
     "@apple/app-store-server-library": "3.1.0",
