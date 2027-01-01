@@ -16,11 +16,11 @@ const sameSet = (a, b) => a.length === b.length && [...a].sort().join('') === [.
 // ── code unlock (behaviour) ──
 {
   const u = { username: 'tester', coins: 0, gems: 0, unlockedOnlineModes: [] };
-  const r = executeServerStoreAction(u, 'REDEEM_CODE', { code: ' Reveal ' }, '2027-01-01');
+  const r = executeServerStoreAction(u, 'REDEEM_CODE', { code: ' FTSH1 ' }, '2027-01-01');
   check('typing the code adds the mode to the account', r.ok && u.unlockedOnlineModes.includes('WORD_REVEAL') && /طلّع الكلمة/.test(r.message || ''));
-  check('the same code cannot be used twice', executeServerStoreAction(u, 'REDEEM_CODE', { code: 'reveal' }, '2027-01-01').ok === false);
+  check('the same code cannot be used twice', executeServerStoreAction(u, 'REDEEM_CODE', { code: 'ftsh1' }, '2027-01-01').ok === false);
   const g = { username: 'guest_abc', unlockedOnlineModes: [] };
-  check('guests cannot redeem it', executeServerStoreAction(g, 'REDEEM_CODE', { code: 'reveal' }, '2027-01-01').ok === false && !g.unlockedOnlineModes.length);
+  check('guests cannot redeem it', executeServerStoreAction(g, 'REDEEM_CODE', { code: 'ftsh1' }, '2027-01-01').ok === false && !g.unlockedOnlineModes.length);
   process.env.FATTESHHA_PROMO_CODES = JSON.stringify({ mine: { unlockModes: ['WORD_REVEAL', 'HACK_MODE'] } });
   check('owner codes from env can unlock the mode, unknown modes are ignored', JSON.stringify(getPromoCodes().mine?.unlockModes) === JSON.stringify(['WORD_REVEAL']));
   delete process.env.FATTESHHA_PROMO_CODES;
@@ -36,7 +36,7 @@ check('no answer repeats anywhere in the 100 stages (400 different words)', new 
 check('later stages get more decoy letters per column than early ones', buildColumns(WORD_REVEAL_STAGES[99]).every(c => c.length >= 6) && buildColumns(WORD_REVEAL_STAGES[0]).map(c => c.length).join() === '3,4,3');
 check('the mode is unlocked only by a code: server routes refuse accounts without WORD_REVEAL', /function wordRevealUnlocked[\s\S]{0,200}WORD_REVEAL/.test(read('server.ts')) && /app\.post\('\/api\/word-reveal\/start'[\s\S]{0,400}wordRevealGuard/.test(read('server.ts')));
 check('home banner only for accounts that redeemed the code', /unlockedOnlineModes\?\.includes\('WORD_REVEAL'\)/.test(read('src/screens/HomeScreen.tsx')));
-check('promo codes can unlock WORD_REVEAL (built-in code + env unlockModes whitelist)', /WORD_REVEAL/.test(read('src/engine/serverAuthoritativeEngine.ts')) && /ALLOWED_UNLOCK_MODES/.test(read('src/engine/serverAuthoritativeEngine.ts')));
+check('promo codes can unlock WORD_REVEAL (built-in code ftsh1 + env unlockModes whitelist)', /WORD_REVEAL/.test(read('src/engine/serverAuthoritativeEngine.ts')) && /ALLOWED_UNLOCK_MODES/.test(read('src/engine/serverAuthoritativeEngine.ts')));
 
 // ── columns exactly like the reference ──
 const cols = buildColumns(s1);

@@ -436,7 +436,7 @@ const BUILTIN_PROMO_CODES: Record<string, PromoCodeDef> = {
   free: { unlockModes: ['SPEED_REVEAL_20S'] },
   // Unlocks «طلّع الكلمة» (word reveal) for the account. Add more codes for it with env FATTESHHA_PROMO_CODES:
   // {"mycode":{"unlockModes":["WORD_REVEAL"]}}
-  reveal: { unlockModes: ['WORD_REVEAL'] },
+  ftsh1: { unlockModes: ['WORD_REVEAL'] },
   ajm93: { coins: 20000 },
   '3my ajm93': { coins: 20000 }
 };
