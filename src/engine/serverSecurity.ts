@@ -417,7 +417,7 @@ export function verifyAndUpgradePassword(
 export function sanitizeUserForClient<T extends Record<string, any>>(
   user: T | null | undefined,
   includeToken?: string
-): Omit<T, 'passwordHash' | 'appleSub' | 'importedBalanceReview' | 'credentialReviewRequired' | 'processedRequestIds' | 'claimedSessionIds' | 'usedRecoveryNonces' | 'activeRecoveryNonce' | 'activeRecoveryExpiresAt'> | null {
+): Omit<T, 'passwordHash' | 'appleSub' | 'importedBalanceReview' | 'credentialReviewRequired' | 'processedRequestIds' | 'claimedSessionIds' | 'usedRecoveryNonces' | 'activeRecoveryNonce' | 'activeRecoveryExpiresAt' | 'voiceChat'> | null {
   if (!user) return null;
   const {
     passwordHash: _pw,
@@ -429,6 +429,7 @@ export function sanitizeUserForClient<T extends Record<string, any>>(
     usedRecoveryNonces: _recNonces,
     activeRecoveryNonce: _actNonce,
     activeRecoveryExpiresAt: _actExpiry,
+    voiceChat: _voiceChat,
     ...safeUser
   } = user;
 

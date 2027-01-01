@@ -101,6 +101,10 @@ import {
   DatabasePersistenceError
 } from './src/engine/databasePersistence.ts';
 import { IAP_PRODUCTS, iapGrantFor } from './src/engine/iapProducts.ts';
+import {
+  canVoiceTalk, isVoiceEnabled, setVoiceEnabled, linkVoicePeers, unlinkVoicePeers,
+  validateVoiceSignal, voiceViewForClient, normalizeVoiceName, type VoiceState
+} from './src/engine/voiceChat.ts';
 import { resolveEnergy, msUntilEnergy, formatEnergyWait, ENERGY_MAX, GAME_ENERGY_COST, type EnergyState } from './src/engine/energy.ts';
 import {
   initAppleIapVerifier,
@@ -218,6 +222,8 @@ interface UserRecord {
   gems?: number;
   /** Exclusive features bought with gems (see GEM_FEATURES) */
   unlockedFeatures?: string[];
+  /** Private voice chat (owner-granted, see src/engine/voiceChat.ts). Never sent to other players. */
+  voiceChat?: VoiceState;
   claimedSeasonTiers?: number[];
   starterPackPurchased?: boolean;
   granted20kFreeCoins?: boolean;
@@ -5596,6 +5602,81 @@ app.post('/api/word-reveal/hint', (req, res) => {
   res.json({ success: true, user: sanitizeUserForClient(user) });
 });
 
+// ---------------------------------------------------------------------------------------------
+// Voice chat (private feature): only accounts the owner switched on can use it, and two people can only talk
+// when both have it AND accepted each other. Everyone else gets a plain 404, so the feature stays invisible.
+// ---------------------------------------------------------------------------------------------
+function voiceCaller(req: express.Request, res: express.Response): UserRecord | null {
+  const verified = requireVerifiedRequestUser(req, res, req.body?.username || req.query?.username);
+  if (!verified) return null;
+  if (!isVoiceEnabled(db.users as any, verified.user.username)) {
+    res.status(404).json({ success: false });
+    return null;
+  }
+  return verified.user;
+}
+
+app.post('/api/voice/state', (req, res) => {
+  const user = voiceCaller(req, res);
+  if (!user) return;
+  res.json({ success: true, ...voiceViewForClient(db.users as any, user.username) });
+});
+
+app.post('/api/voice/ice', (req, res) => {
+  const user = voiceCaller(req, res);
+  if (!user) return;
+  const iceServers: Array<Record<string, unknown>> = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  const turnUrls = String(process.env.FATTESHHA_TURN_URLS || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (turnUrls.length && process.env.FATTESHHA_TURN_USERNAME && process.env.FATTESHHA_TURN_CREDENTIAL) {
+    iceServers.push({ urls: turnUrls, username: process.env.FATTESHHA_TURN_USERNAME, credential: process.env.FATTESHHA_TURN_CREDENTIAL });
+  }
+  res.json({ success: true, iceServers });
+});
+
+// Owner only: link / unlink two accounts (the only way two players can ever talk by voice)
+app.post('/api/admin/voice/link', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const a = normalizeUsername(String(req.body?.a || ''));
+  const b = normalizeUsername(String(req.body?.b || ''));
+  const link = req.body?.link !== false;
+  if (!a || !b || !db.users[a] || !db.users[b]) return res.status(404).json({ success: false, error: 'أحد الحسابين غير موجود' });
+  if (link) {
+    const r = linkVoicePeers(db.users as any, a, b);
+    if (!r.ok) {
+      return res.status(400).json({ success: false, error: r.code === 'LIMIT' ? 'وصل الحد الأقصى للأشخاص' : 'لازم تفعّل الشات الصوتي للحسابين أولاً' });
+    }
+  } else {
+    unlinkVoicePeers(db.users as any, a, b);
+  }
+  appendAdminAudit(link ? 'VOICE_LINK' : 'VOICE_UNLINK', db.users[a]!, `${a} <-> ${b}`);
+  try { saveDatabase(db); } catch { /* best effort */ }
+  sendToUserSockets(a, { type: 'VOICE_CHANGED', payload: {} });
+  sendToUserSockets(b, { type: 'VOICE_CHANGED', payload: {} });
+  res.json({ success: true });
+});
+
+// Owner only: switch the feature on / off for one account (needs the admin session)
+app.post('/api/admin/voice/grant', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  const username = normalizeUsername(String(req.body?.username || ''));
+  const enabled = req.body?.enabled === true;
+  const user = username ? db.users[username] : undefined;
+  if (!user) return res.status(404).json({ success: false, error: 'الحساب غير موجود' });
+  setVoiceEnabled(db.users as any, username, enabled);
+  appendAdminAudit(enabled ? 'VOICE_ENABLE' : 'VOICE_DISABLE', user, '');
+  sendToUserSockets(username, { type: 'VOICE_CHANGED', payload: {} });
+  try { saveDatabase(db); } catch { /* best effort */ }
+  res.json({ success: true, username, enabled, enabledAccounts: Object.values(db.users).filter(u => u.voiceChat?.enabled).map(u => u.username) });
+});
+
+app.get('/api/admin/voice/list', (req, res) => {
+  if (!requireAdminSessionOrReply(req, res)) return;
+  res.json({
+    success: true,
+    accounts: Object.values(db.users).filter(u => u.voiceChat?.enabled).map(u => ({ username: u.username, peers: u.voiceChat?.peers || [] }))
+  });
+});
+
 app.post('/api/stage/verify-word', (req, res) => {
   const { username, sessionId, word, cells } = req.body || {};
   const verified = requireVerifiedRequestUser(req, res, username);
@@ -10671,6 +10752,24 @@ wss.on('connection', (ws, req) => {
               }
             })
           );
+          break;
+        }
+
+        case 'VOICE_SIGNAL': {
+          // Private voice chat signalling: silently dropped unless BOTH sides have the feature and accepted each other
+          const fromName = normalizeVoiceName(payload?.from);
+          const verifiedUser = verifySocketCaller(msg, fromName);
+          if (!verifiedUser) break;
+          const toName = normalizeVoiceName(payload?.to);
+          if (!validateVoiceSignal(payload?.kind, payload?.data)) break;
+          if (!canVoiceTalk(db.users as any, verifiedUser, toName)) break;
+          const delivered = sendToUserSockets(toName, {
+            type: 'VOICE_SIGNAL',
+            payload: { from: normalizeVoiceName(verifiedUser), kind: payload.kind, data: payload.data ?? null }
+          });
+          if (!delivered && payload.kind === 'call') {
+            ws.send(JSON.stringify({ type: 'VOICE_SIGNAL', payload: { from: toName, kind: 'busy', data: { offline: true } } }));
+          }
           break;
         }
 
