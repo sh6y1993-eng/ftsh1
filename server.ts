@@ -5541,7 +5541,17 @@ function advanceStageRoundIfNeeded(session: ActiveStageSession): Record<string, 
 
 // ───────────────────────── «طلّع الكلمة» (word reveal) mode ─────────────────────────
 // Stage content lives in the app (src/data/wordRevealStages.ts); the server owns progress, energy and rewards.
-const WORD_REVEAL_MAX_STAGE = 5000;
+const WORD_REVEAL_MAX_STAGE = 100;
+
+/** The mode exists only for accounts that redeemed its code (it is added to unlockedOnlineModes) */
+function wordRevealUnlocked(user: UserRecord): boolean {
+  return Array.isArray(user.unlockedOnlineModes) && user.unlockedOnlineModes.includes('WORD_REVEAL');
+}
+function wordRevealGuard(user: UserRecord, res: express.Response): boolean {
+  if (wordRevealUnlocked(user)) return true;
+  res.status(404).json({ success: false });
+  return false;
+}
 const WORD_REVEAL_STAGE_XP = 30;
 
 app.post('/api/word-reveal/start', (req, res) => {
@@ -5549,6 +5559,7 @@ app.post('/api/word-reveal/start', (req, res) => {
   const verified = requireVerifiedRequestUser(req, res, username);
   if (!verified) return;
   const user = verified.user;
+  if (!wordRevealGuard(user, res)) return;
   const stageNum = Number(stage);
   if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > WORD_REVEAL_MAX_STAGE) {
     return res.status(400).json({ success: false, error: 'رقم المرحلة غير صالح' });
@@ -5571,6 +5582,7 @@ app.post('/api/word-reveal/complete', (req, res) => {
   const verified = requireVerifiedRequestUser(req, res, username);
   if (!verified) return;
   const user = verified.user;
+  if (!wordRevealGuard(user, res)) return;
   const stageNum = Number(stage);
   if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > WORD_REVEAL_MAX_STAGE) {
     return res.status(400).json({ success: false, error: 'رقم المرحلة غير صالح' });
@@ -5594,6 +5606,7 @@ app.post('/api/word-reveal/hint', (req, res) => {
   const verified = requireVerifiedRequestUser(req, res, username);
   if (!verified) return;
   const user = verified.user;
+  if (!wordRevealGuard(user, res)) return;
   if ((user.hintsRemaining || 0) < 1) {
     return res.status(402).json({ success: false, code: 'NO_HINTS', error: 'ما عندك تلميحات، تقدر تشتريها من المتجر', user: sanitizeUserForClient(user) });
   }

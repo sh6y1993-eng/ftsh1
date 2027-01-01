@@ -81,6 +81,8 @@ type Phase = 'loading' | 'playing' | 'complete' | 'all_done' | 'energy' | 'error
 
 export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpdateUser, onNavigate }) => {
   const username = user?.username || '';
+  // the mode only exists for accounts that redeemed its code
+  const locked = !user || !user.unlockedOnlineModes?.includes('WORD_REVEAL');
   const [stageNumber, setStageNumber] = useState<number>(() => (user?.wordRevealStage || 0) + 1);
   const stage = getWordRevealStage(stageNumber);
 
@@ -123,6 +125,7 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
       setPhase('all_done');
       return;
     }
+    if (locked) return;
     if (startedStageRef.current === stageNumber) return;
     startedStageRef.current = stageNumber;
     resetStageState(stage);
@@ -285,6 +288,11 @@ export const WordRevealScreen: React.FC<WordRevealScreenProps> = ({ user, onUpda
   const colCount = columns.length || 3;
   const colWidth = Math.min(14, 86 / colCount);
   const stripWidth = Math.min(94, colCount * colWidth + 22);
+
+  useEffect(() => {
+    if (locked) onNavigate('HOME');
+  }, [locked, onNavigate]);
+  if (locked) return null;
 
   return (
     <div

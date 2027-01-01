@@ -16,7 +16,7 @@ export interface WordRevealStageData {
   /** 1-based stage number (stage N is unlocked after N-1 is completed) */
   id: number;
   clues: WordRevealClue[];
-  /** Extra decoy letters added to every column (default grows slowly with the stage number, max 2) */
+  /** Extra decoy letters added to every column (default grows with the stage number: none in the first 19 stages, up to 4 near stage 100) */
   decoys?: number;
 }
 
@@ -67,7 +67,7 @@ export function columnCount(stage: WordRevealStageData): number {
 export function buildColumns(stage: WordRevealStageData): string[][] {
   const n = columnCount(stage);
   const rnd = seededRandom(stage.id * 7919 + 13);
-  const decoyCount = Math.max(0, Math.min(2, stage.decoys ?? Math.floor(stage.id / 5)));
+  const decoyCount = Math.max(0, Math.min(4, stage.decoys ?? Math.floor(stage.id / 20)));
   const columns: string[][] = [];
   for (let c = 0; c < n; c++) {
     const letters: string[] = [];

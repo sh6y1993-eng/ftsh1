@@ -527,7 +527,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
 
           {/* New mode: «طلّع الكلمة» – clues on top, scattered letters fly up into the white strip */}
-          <button
+          {user?.unlockedOnlineModes?.includes('WORD_REVEAL') && (
+            <button
             type="button"
             data-testid="home-word-reveal"
             onClick={() => {
@@ -547,6 +548,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
             <span className="px-3 py-1 rounded-full bg-[#071925] text-teal-200 text-xs font-black shrink-0">جديد ✨</span>
           </button>
+          )}
           {voiceAccess.enabled && (
             <button
               type="button"

@@ -426,9 +426,17 @@ export function evaluateServerUserAchievements(user: Record<string, any>): {
  * {"ramadan":{"coins":5000},"vip":{"gems":50}}. Each code can be redeemed once per account.
  */
 type PromoCodeDef = { coins?: number; gems?: number; unlockModes?: string[] };
+const ALLOWED_UNLOCK_MODES = ['SPEED_REVEAL_20S', 'WORD_REVEAL'];
+const UNLOCK_MODE_MESSAGES: Record<string, string> = {
+  SPEED_REVEAL_20S: 'تم فتح مود التحدي الخاطف! 🎉',
+  WORD_REVEAL: 'تم فتح مود «طلّع الكلمة»! 🎉'
+};
 const BUILTIN_PROMO_CODES: Record<string, PromoCodeDef> = {
   // Unlocks the paid speed mode (التحدي الخاطف) for the account
   free: { unlockModes: ['SPEED_REVEAL_20S'] },
+  // Unlocks «طلّع الكلمة» (word reveal) for the account. Add more codes for it with env FATTESHHA_PROMO_CODES:
+  // {"mycode":{"unlockModes":["WORD_REVEAL"]}}
+  reveal: { unlockModes: ['WORD_REVEAL'] },
   ajm93: { coins: 20000 },
   '3my ajm93': { coins: 20000 }
 };
@@ -445,7 +453,11 @@ export function getPromoCodes(): Record<string, PromoCodeDef> {
         const def: PromoCodeDef = {};
         if (Number.isFinite(coins) && coins > 0 && coins <= 1_000_000) def.coins = coins;
         if (Number.isFinite(gems) && gems > 0 && gems <= 100_000) def.gems = gems;
-        if (k && (def.coins || def.gems)) {
+        const modes = Array.isArray((v as any)?.unlockModes)
+          ? ((v as any).unlockModes as unknown[]).map(x => String(x)).filter(x => ALLOWED_UNLOCK_MODES.includes(x))
+          : [];
+        if (modes.length) def.unlockModes = Array.from(new Set(modes));
+        if (k && (def.coins || def.gems || def.unlockModes)) {
           codes[k.trim().toLowerCase()] = def;
         }
       }
@@ -676,7 +688,7 @@ export function executeServerStoreAction(
         }
         user.redeemedPromoCodes.push(codeKey);
         if (promo.coins) user.coins = (user.coins || 0) + promo.coins;
-        return { ok: true, status: 200, message: 'تم فتح مود التحدي الخاطف! 🎉', coinsDelta: promo.coins || 0 };
+        return { ok: true, status: 200, message: promo.unlockModes.map(m => UNLOCK_MODE_MESSAGES[m]).filter(Boolean).join(' ') || 'تم فتح المود! 🎉', coinsDelta: promo.coins || 0 };
       }
       const coinsGain = promo.coins || 0;
       const gemsGain = promo.gems || 0;

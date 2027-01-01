@@ -5,6 +5,7 @@ import {
   buildColumns, columnX, letterY, wordAtStrip, matchWord, initialIndexes, indexAfterDrag, clampDragRows, clampIndex,
   isCellSolved, pickHint, validateStage, splitAnswer, columnCount, STRIP_Y, ROW_PITCH
 } from '../src/engine/wordReveal.ts';
+import { executeServerStoreAction, getPromoCodes } from '../src/engine/serverAuthoritativeEngine.ts';
 import { WORD_REVEAL_STAGES, getWordRevealStage } from '../src/data/wordRevealStages.ts';
 
 let pass = 0, fail = 0;
@@ -12,12 +13,30 @@ const check = (name, ok) => { if (ok) { pass++; console.log(`✅ PASS [WordRevea
 const read = p => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const sameSet = (a, b) => a.length === b.length && [...a].sort().join('') === [...b].sort().join('');
 
+// ── code unlock (behaviour) ──
+{
+  const u = { username: 'tester', coins: 0, gems: 0, unlockedOnlineModes: [] };
+  const r = executeServerStoreAction(u, 'REDEEM_CODE', { code: ' Reveal ' }, '2027-01-01');
+  check('typing the code adds the mode to the account', r.ok && u.unlockedOnlineModes.includes('WORD_REVEAL') && /طلّع الكلمة/.test(r.message || ''));
+  check('the same code cannot be used twice', executeServerStoreAction(u, 'REDEEM_CODE', { code: 'reveal' }, '2027-01-01').ok === false);
+  const g = { username: 'guest_abc', unlockedOnlineModes: [] };
+  check('guests cannot redeem it', executeServerStoreAction(g, 'REDEEM_CODE', { code: 'reveal' }, '2027-01-01').ok === false && !g.unlockedOnlineModes.length);
+  process.env.FATTESHHA_PROMO_CODES = JSON.stringify({ mine: { unlockModes: ['WORD_REVEAL', 'HACK_MODE'] } });
+  check('owner codes from env can unlock the mode, unknown modes are ignored', JSON.stringify(getPromoCodes().mine?.unlockModes) === JSON.stringify(['WORD_REVEAL']));
+  delete process.env.FATTESHHA_PROMO_CODES;
+}
+
 // ── data ──
 const s1 = getWordRevealStage(1);
 check('stage 1 is the required trial stage (عسل / فيل / بوم / عدس with the given clues)',
   JSON.stringify(s1.clues.map(c => [c.clue, c.answer])) === JSON.stringify([['من النحلة','عسل'],['حيوان ضخم','فيل'],['طائر ليلي','بوم'],['من الحبوب','عدس']]));
 check('every stage is valid (equal answer length, letters in the columns, no clue gives its answer away)', WORD_REVEAL_STAGES.every(s => validateStage(s).length === 0));
-check('stages are numbered 1..N and get harder (3 → 4 → 5 letters)', WORD_REVEAL_STAGES.every((s, i) => s.id === i + 1) && columnCount(WORD_REVEAL_STAGES[0]) === 3 && columnCount(WORD_REVEAL_STAGES.at(-1)) === 5);
+check('there are 100 stages, numbered 1..N, getting harder (3 → 4 → 5 → 6 letters, never easier)', WORD_REVEAL_STAGES.length === 100 && WORD_REVEAL_STAGES.every((s, i) => s.id === i + 1) && columnCount(WORD_REVEAL_STAGES[0]) === 3 && columnCount(WORD_REVEAL_STAGES.at(-1)) === 6 && WORD_REVEAL_STAGES.every((s, i) => i === 0 || columnCount(s) >= columnCount(WORD_REVEAL_STAGES[i - 1])));
+check('no answer repeats anywhere in the 100 stages (400 different words)', new Set(WORD_REVEAL_STAGES.flatMap(s => s.clues.map(c => c.answer))).size === 400);
+check('later stages get more decoy letters per column than early ones', buildColumns(WORD_REVEAL_STAGES[99]).every(c => c.length >= 6) && buildColumns(WORD_REVEAL_STAGES[0]).map(c => c.length).join() === '3,4,3');
+check('the mode is unlocked only by a code: server routes refuse accounts without WORD_REVEAL', /function wordRevealUnlocked[\s\S]{0,200}WORD_REVEAL/.test(read('server.ts')) && /app\.post\('\/api\/word-reveal\/start'[\s\S]{0,400}wordRevealGuard/.test(read('server.ts')));
+check('home banner only for accounts that redeemed the code', /unlockedOnlineModes\?\.includes\('WORD_REVEAL'\)/.test(read('src/screens/HomeScreen.tsx')));
+check('promo codes can unlock WORD_REVEAL (built-in code + env unlockModes whitelist)', /WORD_REVEAL/.test(read('src/engine/serverAuthoritativeEngine.ts')) && /ALLOWED_UNLOCK_MODES/.test(read('src/engine/serverAuthoritativeEngine.ts')));
 
 // ── columns exactly like the reference ──
 const cols = buildColumns(s1);
@@ -93,7 +112,7 @@ check('clue board is the parchment artwork with a check box and a lime answer ca
 check('answers are only rendered after the clue is solved', /isSolved \? \(/.test(scr) && /\{c\.answer\}/.test(scr));
 check('stage start/complete/lamp go through the server (energy 2 per game, progress, hints)', /api\/word-reveal\/start/.test(scr) && /api\/word-reveal\/complete/.test(scr) && /api\/word-reveal\/hint/.test(scr));
 const srv = read('server.ts');
-check('server: stage unlock order, one-time reward, energy charge, hint balance', /stageNum > done \+ 1/.test(srv) && /stageNum !== done \+ 1/.test(srv) && /api\/word-reveal\/start[\s\S]{0,900}spendGameEnergy/.test(srv) && /api\/word-reveal\/hint[\s\S]{0,500}hintsRemaining/.test(srv));
+check('server: stage unlock order, one-time reward, energy charge, hint balance', /stageNum > done \+ 1/.test(srv) && /stageNum !== done \+ 1/.test(srv) && /api\/word-reveal\/start[\s\S]{0,1300}spendGameEnergy/.test(srv) && /api\/word-reveal\/hint[\s\S]{0,700}hintsRemaining/.test(srv));
 
 console.log(`\n=== WORD REVEAL SUMMARY: ${pass}/${pass + fail} PASSED ===`);
 process.exit(fail ? 1 : 0);
